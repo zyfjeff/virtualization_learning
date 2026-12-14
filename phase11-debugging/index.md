@@ -10,12 +10,13 @@
 |------|------|---------|
 | [`README.md`](README.md) | 场景驱动导航 + 快速参考 | 入口，了解整体结构 |
 | [`annotations.md`](annotations.md) | KVM trace events 完整目录 + bpftrace 脚本集 | 需要具体 tracepoint 参数或 bpftrace 脚本时 |
-| [`corrections.md`](corrections.md) | 26 条常见错误（模块参数、trace 字段、tracefs 用法、QEMU 用法） | 写脚本或读文档前先扫一遍 |
+| [`corrections.md`](corrections.md) | 27 条常见错误（模块参数、trace 字段、tracefs 用法、QEMU 用法、crash 符号） | 写脚本或读文档前先扫一遍 |
 | [`launch-failures.md`](launch-failures.md) | VM 启动失败诊断（KVM_CREATE_VM/VCPU/RUN 失败） | VM 启不起来、KVM_RUN 立即返回 |
 | [`vcpu-exit-diagnosis.md`](vcpu-exit-diagnosis.md) | vCPU 异常退出诊断（VM-Exit 原因分析、triple fault） | VM 运行中崩溃、vCPU stopped |
 | [`performance-analysis.md`](performance-analysis.md) | 运行时性能瓶颈定位（VM-Exit 分布、延迟、内存、调度） | VM 性能不及预期 |
 | [`case-studies.md`](case-studies.md) | 3 个端到端诊断案例 | 想看完整诊断流程示例 |
-| [`practice/`](practice/README.md) | 3 个场景驱动实验 | 动手练习 |
+| [`crash-live.md`](crash-live.md) | crash live 结构状态取证：黄金链 + 生产纪律 | 需要读内核结构当前值、生产环境取证 |
+| [`practice/`](practice/README.md) | 4 个场景驱动实验（含 crash live 取证） | 动手练习 |
 
 ---
 
@@ -53,6 +54,16 @@
 | vCPU 调度抖动 | `performance-analysis.md` §5 | bpftrace `sched_switch` |
 | halt-polling 低效 | `performance-analysis.md` §6 | `kvm:kvm_halt_poll_ns` |
 | TSC 不同步 / 时钟跳变 | `performance-analysis.md` §7 | `kvm:kvm_track_tsc` |
+
+### 结构状态取证（crash live）
+
+| 问题 | 文档 | 关键入口 |
+|------|------|---------|
+| 内核里的 KVM 结构当前是什么值？ | `crash-live.md` §3 | 黄金链：fd → kvm → vcpu → vcpu_vmx |
+| VMCS 字段能直接读内存吗？ | `crash-live.md` §4.1 | 不能；读 controls_shadow 缓存 |
+| PI 描述符 nv 为什么是 0xf1？ | `crash-live.md` §4.4 | vCPU blocking（陷阱 #19） |
+| EPT 根在哪、怎么互证？ | `crash-live.md` §4.3 | root_mmu.root.hpa ↔ sp->spt |
+| 生产环境 crash 要注意什么？ | `crash-live.md` §5-§6 | 符号三匹配 + 只读 + live 漂移 |
 
 ---
 
@@ -103,6 +114,15 @@
 | `/sys/kernel/debug/kvm/<pid>-<vm fd>/` | `annotations.md` §9 | VM 运行时状态（第二段是 VM fd 号，不是 vmid）|
 | 逐项统计文件（`exits`、`halt_successful_poll`…） | `annotations.md` §9 | VM/vCPU 统计。★ 6.12.93 的 debugfs 里**没有**名为 `stats` 的文件；二进制 blob 走 `KVM_GET_STATS_FD` 的 anon fd（`kvm-vm-stats`）|
 | `dump_invalid_vmcs` | `launch-failures.md` §4 | VMCS 状态导出 |
+
+### crash live
+
+| 用途 | 文档 | 入口 |
+|------|------|------|
+| 结构状态取证方法论 + 生产纪律 | `crash-live.md` | §1-§6 |
+| 交互会话（自动符号准备） | `../../scripts/crash/README.md` | `crash-live.sh` |
+| 黄金链自动取证（KEY=VALUE 快照） | `crash-live.md` §3 | `kvm-chain.sh` |
+| 五段式取证实验 ex4.1-4.5 | `practice/ex4-crash-live/README.md` | `run.sh` |
 
 ---
 

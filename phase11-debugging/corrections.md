@@ -477,6 +477,21 @@ KVM 退出信息本来就是直接打 **stderr**：
 
 ---
 
+## C27: crash live 结构成员凭记忆猜错；发行版版本号 ≠ 结构布局
+
+2026-12-01 落地 crash live 练习轨（宿主 6.8.0-51-generic，crash 8.0.4）时，
+凭记忆猜 `kvm->vcpus` 与 `root_mmu.root_hpa`，**两个都不存在**：实际是
+`kvm->vcpu_array`（xarray，`include/linux/kvm_host.h:785`）与
+`root_mmu.root.hpa`（`kvm_mmu_root_info`，`arch/x86/include/asm/kvm_host.h:425,460`），
+6.12.93 源码与宿主 DWARF（`whatis struct kvm` / `whatis struct kvm_mmu`）双重核实。
+且 Ubuntu 6.8.0-51 回迁了上游 6.9+ 的 KVM 特性（xarray vcpu_array、
+kvm_mmu_root_info、mirror memslots `__memslots[2][2]`）——版本号是 6.8，
+结构不是上游 6.8 的布局。规则：crash 取证成员一律 `whatis`/`struct -o` 对着
+DWARF 核；符号三匹配（vmlinux/模块/运行内核）。已蒸馏为 AGENTS.md 陷阱 #20；
+方法论与实测证据见 `crash-live.md` §2/§6。
+
+---
+
 ## 总结
 
 | # | 错误 | 正确 | 源码 |
@@ -507,3 +522,4 @@ KVM 退出信息本来就是直接打 **stderr**：
 | C24 | `SYSTEM_HALTING`、`/proc/sys/kernel/system_state`、`host_mask`、"Argument list too long" | 三态枚举；无该 sysctl；`gh_mask`；`KVM: entry failed, hardware error` | `kvm_main.c:5722-5723`、`vmx.c:6272, :6366`、`kvm.c:6096-6099` |
 | C25 | memslot 要 2MB 对齐；cpufreq 导致 masterclock 翻转；QEMU 默认 split | 页对齐即可；offset 匹配 + clocksource；默认 on | `kvm_main.c:2007-2015`、`x86.c:2521-2528`、`qemu-options.hx:231` |
 | C26 | README/index 指向 annotations 不存在的 §4.x/§6.x/§5 | 按实际 §8/§9/§10 等改正 | `grep -n "^## " annotations.md` |
+| C27 | 凭记忆猜 `kvm->vcpus`/`root_hpa`；版本号=布局 | `vcpu_array`/`root.hpa`；发行版回迁，DWARF 为准 | `kvm_host.h:785`、`asm/kvm_host.h:425,460` |

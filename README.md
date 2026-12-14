@@ -254,7 +254,8 @@ sudo bpftrace examples/bpf-programs/trace-vmexit.bpf
   （PLE 与定向让出 / EPT 粒度与 PML / 主时钟与 TSC offset）+ E1–E5 可跑实验
   + 参数默认值唯一来源 + 跨章结论索引
 - ✓ ★ 调试与测试专题 (phase11): 场景驱动的运行时诊断（启动失败/vCPU退出/性能瓶颈）
-  + 完整 trace events 目录 + 12 个 bpftrace 脚本 + 3 个场景实验 + 11 条勘误
+  + 完整 trace events 目录 + 12 个 bpftrace 脚本 + 4 个场景实验（含 crash live
+  结构状态取证）+ 27 条勘误
 - ✓ 所有 trace events 和函数行号均基于 6.12.93 实际源码验证
 
 ## 快速开始

@@ -33,13 +33,14 @@
 |------|------|---------|
 | `README.md` | 本文件：场景导航 + 快速参考 | 入口 |
 | [`annotations.md`](annotations.md) | KVM trace events 完整目录 + bpftrace 脚本集 | 需要具体 tracepoint 参数或脚本时 |
-| [`corrections.md`](corrections.md) | 26 条常见错误（模块参数、trace 字段、tracefs 用法、QEMU 用法） | **写脚本前先扫一遍** |
+| [`corrections.md`](corrections.md) | 27 条常见错误（模块参数、trace 字段、tracefs 用法、QEMU 用法、crash 符号） | **写脚本前先扫一遍** |
 | [`launch-failures.md`](launch-failures.md) | VM 启动失败诊断 | KVM_CREATE_VM/VCPU/RUN 失败 |
 | [`vcpu-exit-diagnosis.md`](vcpu-exit-diagnosis.md) | vCPU 异常退出诊断 | VM 运行中崩溃、vCPU stopped |
 | [`performance-analysis.md`](performance-analysis.md) | 运行时性能瓶颈定位 | VM 性能不及预期 |
 | [`case-studies.md`](case-studies.md) | 3 个端到端诊断案例 | 完整诊断流程示例 |
+| [`crash-live.md`](crash-live.md) | crash live 结构状态取证：黄金链 + 生产纪律 | 需要读内核结构当前值、生产环境取证 |
 | [`index.md`](index.md) | 主题索引 | 按问题/工具快速定位 |
-| [`practice/`](practice/README.md) | 3 个场景驱动实验 | 动手练习 |
+| [`practice/`](practice/README.md) | 4 个场景驱动实验（含 crash live 取证） | 动手练习 |
 
 ---
 
@@ -59,6 +60,7 @@
 10. 区分 `>` 与 `>>` 在 `set_event` 上的行为差异（见 `corrections.md` C3）
 11. 知道 `kvm_exit` 的 `exit_reason` 在 trace 文本里是符号名、在 BPF 里是数字（见 `corrections.md` C6）
 12. 知道 `perf kvm stat` 本章一律用 `-a` system-wide，避免 target 口径把"没采到"读成"没有退出"（`corrections.md` C5；成因见 C19——不是"vCPU 线程不在 `-p` 范围"）
+13. 用 crash live 从 QEMU fd 挖到 `struct kvm`/`kvm_vcpu`/`pi_desc`/EPT 根并交叉验证，掌握符号版本三匹配与只读纪律（`crash-live.md`，ex4）
 
 ---
 
@@ -75,6 +77,7 @@
 | TSC 不同步？ | `performance-analysis.md` §7 | `kvm_track_tsc` |
 | halt-polling 低效？ | `performance-analysis.md` §6 | `kvm_halt_poll_ns` |
 | Triple fault？ | `vcpu-exit-diagnosis.md` §3 | `kvm_inj_exception` |
+| 怀疑内核结构状态不一致 / 要结构级取证？ | `crash-live.md` | crash live（只读） |
 
 ---
 
@@ -227,8 +230,11 @@ dmesg | grep -A30 'VMCS'   # 如果 dump_invalid_vmcs 启用
     │   ├─ 时间跳变 → kvm_update_master_clock → performance-analysis.md §7
     │   └─ TSC 不同步 → kvm_track_tsc → performance-analysis.md §7
     │
-    └─ 测试新功能？
-        └─ KVM selftests → tools/testing/selftests/kvm/（本章无对应章节）
+    ├─ 测试新功能？
+    │   └─ KVM selftests → tools/testing/selftests/kvm/（本章无对应章节）
+    │
+    └─ 要看内核结构当前值（状态不一致 / 结构级根因 / 生产取证）？
+        └─ crash live → crash-live.md（符号三匹配 + 只读纪律 + live 漂移）
 ```
 
 ---
@@ -244,6 +250,7 @@ dmesg | grep -A30 'VMCS'   # 如果 dump_invalid_vmcs 启用
 | VMCS 状态导出 | `dump_invalid_vmcs` | VM-Entry 失败时的关键信息 | `launch-failures.md` §4 |
 | 异常注入跟踪 | `kvm:kvm_inj_exception` | triple fault 诊断 | `vcpu-exit-diagnosis.md` §5 |
 | 实时流式输出 | ftrace trace_pipe | 实时查看事件 | `vcpu-exit-diagnosis.md` §5.3 |
+| 内核结构状态取证 | crash live | 只读指认任意结构字段，生产扰动最小 | `crash-live.md` |
 
 > ★ `annotations.md` 的实际章节是：§1 入口与退出、§2 中断、§3 内存、§4 时钟、
 > §5 性能调优、§6 tracefs 全局状态、§7 CPU 操作、§8 perf kvm stat、§9 debugfs、
@@ -290,12 +297,14 @@ phase10 性能测量     → 测量纪律与观测成本看 phase10-performance/
 - [ ] 知道 `perf kvm stat` 用 `-a` system-wide，且能说清 C19 修正后的真实成因
 - [ ] 知道 `dump_invalid_vmcs` 默认关闭，需要手动启用
 - [ ] 能区分 `KVM_EXIT_FAIL_ENTRY` / `INTERNAL_ERROR` / `SHUTDOWN` 的诊断路径
+- [ ] 能用 crash live 走通 QEMU fd → kvm → vcpu → pi_desc 链并交叉验证（ex4）
 
 深度自测（答不出 = 没学会）：
 
 - [ ] **反事实**：如果 `perf kvm stat` 不加 `-a` 而用 `-p`/`-t`，统计口径变成什么？为什么据此下的"没有 VM-Exit"结论不可信？（并解释为什么"vCPU 线程不在 -p 范围"这个说法是错的，见 C19）
 - [ ] **不可简化**：为什么诊断要先扫 corrections.md 再写脚本？省掉这步会踩哪些静默坑？
 - [ ] **推导**：从"trace 文本是符号名、BPF 是数字"推出"按 reason=[0-9] grep trace 永远抓不到"。
+- [ ] **反事实**：crash 为什么不能从 VMCS 内存区域读出 guest RIP？（`crash-live.md` §4.1）
 
 ---
 
@@ -307,3 +316,5 @@ phase10 性能测量     → 测量纪律与观测成本看 phase10-performance/
 4. **深入**：按需求选读 `launch-failures.md` / `vcpu-exit-diagnosis.md` / `performance-analysis.md`
 5. **综合**：读 `case-studies.md` → 端到端案例
 6. **参考**：`annotations.md` → trace events 完整目录 + bpftrace 脚本集
+7. **结构取证**：读 `crash-live.md` → 做 `practice/ex4-crash-live`，用 crash live
+   把 phase0-8 的结构体在活内核里逐个指认（生产诊断技能）

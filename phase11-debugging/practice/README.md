@@ -10,6 +10,10 @@
 | `ex1-ftrace-diagnosis` | 启动失败根因定位（launch-failures） | ftrace ioctl 链 + dump_invalid_vmcs 定位失败点 | ftrace + debugfs |
 | `ex2-perf-bottleneck` | 性能瓶颈归因（performance-analysis） | perf kvm stat（-a）exit 分布指向瓶颈 | perf + bpftrace |
 | `ex3-vcpu-exit-analysis` | 异常退出诊断（vcpu-exit-diagnosis） | kvm_exit + kvm_inj_exception 定位 triple fault | ftrace + bpftrace |
+| `ex4-crash-live` | 结构状态取证（crash-live.md；ex4.1–4.6：fd→kvm→vcpu→VMCS/PI/EPT/xarray + vCPU 卡死判据） | 全链路交叉验证 PASS | crash live（只读） |
+
+> **全 12 phase 的 crash live 实验**见 [`../crash-live-experiments.md`](../crash-live-experiments.md)
+> （每个 phase 一个结构取证实验，复用 `scripts/crash/` 基础设施）。
 
 ---
 
