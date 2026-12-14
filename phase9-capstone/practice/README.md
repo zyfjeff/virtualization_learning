@@ -516,3 +516,15 @@ no-op 分支，`kvm_main.c:3865`）。数据：`bench/halt-20260901-110933/`。
   全部超时。`bench-halt.sh` 限 800 字符，且连续 3 次超时即中止。
 - QEMU pipe chardev 只打开已存在的 `<path>.in/.out`（qemu
   `chardev/char-pipe.c:121-154`），须先 `mkfifo`。
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex-crash-minivmm` | minivmm ioctl 序列内核落点：userspace_pid / vpic / vioapic / ioeventfds | `sudo ex-crash-minivmm/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

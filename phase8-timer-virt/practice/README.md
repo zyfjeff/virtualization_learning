@@ -326,3 +326,15 @@ grep -oE "constant_tsc|nonstop_tsc|tsc_deadline_timer|tsc_known_freq|tsc_adjust"
 - 勘误: `../corrections.md`
 - Linux KVM API: `/root/code/linux-6.12.93/Documentation/virt/kvm/api.rst`
 - Intel VMX 规范: `../../spec/intel-vmx.pdf`
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `experiment4-crash-kvmclock` | kvmclock_offset / use_master_clock / tsc ratio / hv_clock seqlock / lapic_timer | `sudo experiment4-crash-kvmclock/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

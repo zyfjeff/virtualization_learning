@@ -506,3 +506,15 @@ ls /sys/kernel/debug/kvm/
 - Phase 0 README: `../README.md`
 - Linux 内核源码: `arch/x86/kvm/`
 - KVM 文档: `Documentation/virt/kvm/`
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex5-crash-kvm-struct` | VM 群体 vm_list / created≥online vcpus / memslot 双缓冲指针不变量 | `sudo ex5-crash-kvm-struct/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

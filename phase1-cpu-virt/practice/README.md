@@ -636,3 +636,15 @@ void kvm_vcpu_halt(struct kvm_vcpu *vcpu)
 - `../../scripts/trace/` — 宿主侧追踪脚本
 - Intel SDM Vol 3, Chapter 24-31 — VMX 架构
 - Linux 6.12.93 源码 — `arch/x86/kvm/vmx/`
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex6-crash-vmcs-cpuid` | loaded_vmcs==&vmcs01 / controls_shadow vs vmcs_config 裁剪 / cpuid_entries / msr_bitmap | `sudo ex6-crash-vmcs-cpuid/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

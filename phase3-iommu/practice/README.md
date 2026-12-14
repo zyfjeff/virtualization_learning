@@ -215,3 +215,15 @@ cd ../../scripts/vm
 2. 观察与预期的差异——差异本身就是下一个问题的种子；
 3. 对应的自检问题回答：实验 1 → [Q3](../domains.md) 自检；实验 2 → [Q4](../iova.md)
    自检；实验 3 → [Q5 I.16](../invalidation.md)；实验 4 → [Q8](../backends.md) 自检。
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex5-crash-iommu-tables` | RID 选表：root_entry→context_entry→SSPTPTR 域页表（crash 独有直证） | `sudo ex5-crash-iommu-tables/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

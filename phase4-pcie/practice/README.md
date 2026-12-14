@@ -65,3 +65,15 @@ sudo ./ex4-iommu-group.sh
 
 实验记录与结论放 [`reports/`](reports/)；实测性能数字按 AGENTS.md 分级规则汇入
 `../../phase10-performance/index.md`，此处只留过程记录与指针。
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex5-crash-pci-topology` | bus 号递归 / bridge->subordinate 指针不变量 / acs_cap / PF-VF | `sudo ex5-crash-pci-topology/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

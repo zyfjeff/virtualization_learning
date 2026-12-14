@@ -636,3 +636,16 @@ sudo modprobe msr && sudo ./read-ept-ad-msr
 - EPT 规范: Intel SDM Volume 3C Chapter 28
 - KVM 源码: `arch/x86/kvm/mmu/`
 - mmio-identification.md: MMIO 识别与 IPAT
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex7-crash-ept-spte` | 从 sp->spt 直读真实 SPTE 位解码 / role / shadow_dirty_mask（补练习1可行版） | `sudo ex7-crash-ept-spte/run.sh` |
+| `ex7-crash-ept-spte`（走表） | **给定 GPA → 四级 EPT 走表定位 PTE → 确认 HPA**，物理内容 vs /proc/qemu/mem 独立互证 | `sudo ex7-crash-ept-spte/run-walk.sh [GPA] [pid]` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

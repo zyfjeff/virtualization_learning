@@ -69,3 +69,15 @@ cd ple-load && make && make install    # → ../../scripts/shared/ → guest /mn
 |---|---|---|---|
 | [ept-bench.md](ept-bench.md) | 已废弃 | E2 | 实验 1 用 function tracer 测 µs 量级的缺页路径，观测成本与被测量同级（`../measurement.md` §4 规则 2）；"`kvm:kvm_page_fault` 携带 `level`" 是假的（D2）；实验 3 把两笔代价记成一笔 |
 | [timer-bench.md](timer-bench.md) | 部分失效 | E4 | 实验 6 那两行 `cat /sys/module/kvm/parameters/lapic_timer_advance_ns` 在 6.12.93 上不存在（D1 —— 那是宿主 6.8.0-51 的布局）。guest 侧的 clocksource / cyclictest 手段仍有效，但机制与结论一律看 `../../phase8-timer-virt/` |
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `bench-crash-halt-ple` | halt_poll_ns 内存值 vs sysfs / per-vcpu 窗口 / ple_window / PML 门控（E6） | `sudo bench-crash-halt-ple/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。

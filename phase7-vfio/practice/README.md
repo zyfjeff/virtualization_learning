@@ -738,3 +738,15 @@ dmesg | grep -i "Posted-Interrupt\|posting"          # 硬件 PI 能力
 - irq_bypass 管理器：`virt/lib/irqbypass.c`
 - KVM irqfd：`virt/kvm/eventfd.c`
 - 规范：intel-vtd.pdf（IRTE 格式见 9.10）；intel-vmx.pdf（Posted-Interrupt 处理见 30.6）
+
+---
+
+## 🔬 crash live 结构取证实验（新增）
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| `ex4-crash-vfio` | vfio_device->kvm / pdev BDF / owner_cnt / domain≠default_domain（勘误3 直证） | `sudo ex4-crash-vfio/run.sh` |
+
+> 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
+> 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
+> 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。
