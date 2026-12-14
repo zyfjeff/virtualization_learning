@@ -6,6 +6,7 @@
 scripts/
 ├── vm/        构建与启动实验 VM
 ├── trace/     宿主侧观测（ftrace / perf）
+├── crash/     crash live 结构状态取证（phase11 ex4）
 ├── images/    构建产物（已 gitignore）
 └── shared/    9p 共享暂存区 → guest /mnt/shared
 ```

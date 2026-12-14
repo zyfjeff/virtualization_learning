@@ -24,6 +24,7 @@
 #   --gui              - 启用图形界面
 #   --debug            - 启用调试模式（GDB server，等待调试器）
 #   --tcg              - 回退到 TCG 纯软件模拟（不用 KVM）
+#   --kernel <path>    - 覆盖内核镜像路径（如 crash live 主轨的 debug bzImage）
 #   --qemu "<args>"    - 透传额外参数给 qemu
 #
 # 示例:
@@ -48,6 +49,7 @@ NET_TYPE="tap"
 GUI=false
 DEBUG=false
 ACCEL="kvm"
+KERNEL_OVERRIDE=""
 EXTRA_QEMU_ARGS=()
 
 # 颜色输出
@@ -76,6 +78,7 @@ usage() {
     echo "  --gui              - 启用图形界面"
     echo "  --debug            - 启用调试模式（GDB server，等待调试器）"
     echo "  --tcg              - 回退到 TCG 纯软件模拟（不用 KVM）"
+    echo "  --kernel <path>    - 覆盖内核镜像（如 images/debug/bzImage）"
     echo "  --qemu \"<args>\"    - 透传额外参数给 qemu"
     echo ""
     echo "示例:"
@@ -119,6 +122,10 @@ while [[ $# -gt 0 ]]; do
         --tcg)
             ACCEL="tcg"
             shift
+            ;;
+        --kernel)
+            KERNEL_OVERRIDE="$2"
+            shift 2
             ;;
         --qemu)
             # shellcheck disable=SC2206  # 有意做词拆分，把一串参数展开成多个
@@ -174,8 +181,9 @@ check_accel() {
 
 check_accel
 
-# 设置内核路径（使用 build-kernel.sh 输出的 bzImage）
-KERNEL="$IMAGES_DIR/bzImage"
+# 设置内核路径（默认 build-kernel.sh 输出的 bzImage；--kernel 可覆盖，
+# 如 crash live 主轨: --kernel images/debug/bzImage）
+KERNEL="${KERNEL_OVERRIDE:-$IMAGES_DIR/bzImage}"
 if [ ! -f "$KERNEL" ]; then
     log_error "内核不存在: $KERNEL"
     log_error "请先运行: $SCRIPT_DIR/build-kernel.sh"

@@ -5,12 +5,16 @@
 #
 # 用法:
 #   ./build-kernel.sh [内核源码目录]
+#   ./build-kernel.sh --debug [内核源码目录]   # crash live 主轨：带 DWARF 调试符号
 #
 # 默认使用: /root/code/linux-6.12.93
 #
 # 输出:
 #   ../images/bzImage - 内核镜像
 #   ../images/System.map - 符号表（用于调试）
+#   --debug 时输出到 ../images/debug/（bzImage + vmlinux + System.map），
+#   不覆盖默认镜像；vmlinux 带 CONFIG_DEBUG_INFO_DWARF4，供 VM 内 crash live
+#   （phase11-debugging/crash-live.md 主轨）。
 #
 # 对应课程: Phase 0-11 所有测试
 
@@ -18,9 +22,18 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+DEBUG_BUILD=false
+if [ "${1:-}" = "--debug" ]; then
+    DEBUG_BUILD=true
+    shift
+fi
 KERNEL_SRC="${1:-/root/code/linux-6.12.93}"
 OUTPUT_DIR="$PROJECT_ROOT/images"
 CONFIG_FILE="$SCRIPT_DIR/kernel-config"
+if $DEBUG_BUILD; then
+    OUTPUT_DIR="$PROJECT_ROOT/images/debug"
+    CONFIG_FILE="$SCRIPT_DIR/kernel-config-debug"
+fi
 
 # 颜色输出
 RED='\033[0;31m'
@@ -130,6 +143,14 @@ compile_kernel() {
 
     cd "$KERNEL_SRC"
 
+    # --debug：固定版本号与时间戳。否则两遍链接的 linux_banner 不一致
+    # （第一遍无 build 号），crash 用 strings 取第一个 banner 与 /proc/version
+    # 比对会误报 "vmlinux and /proc/version do not match" 拒绝启动。
+    if $DEBUG_BUILD; then
+        export KBUILD_BUILD_VERSION=1
+        export KBUILD_BUILD_TIMESTAMP="kvm-study crash-live debug"
+    fi
+
     local nproc=$(nproc)
     log_step "使用 $nproc 个线程编译..."
     log_warn "编译可能需要 5-15 分钟，请耐心等待..."
@@ -170,6 +191,17 @@ install_kernel() {
     if [ -f .config ]; then
         cp .config "$OUTPUT_DIR/kernel.config"
         log_info "✓ .config → $OUTPUT_DIR/kernel.config"
+    fi
+
+    # --debug：复制带 DWARF 的 vmlinux（crash live 主轨需要）
+    if $DEBUG_BUILD; then
+        if [ -f vmlinux ]; then
+            cp vmlinux "$OUTPUT_DIR/vmlinux"
+            log_info "✓ vmlinux（带调试符号）→ $OUTPUT_DIR/vmlinux"
+        else
+            log_error "vmlinux 不存在（CONFIG_DEBUG_INFO 未生效？）"
+            exit 1
+        fi
     fi
 
     # 显示内核大小
