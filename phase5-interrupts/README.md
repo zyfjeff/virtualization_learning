@@ -55,7 +55,7 @@ amd-avic.md（AVIC vs Intel PI）── 取证 → practice ex1–ex6
 | [annotations.md](annotations.md) | 问题链精读：pi_desc / IRTE / PIR→IRR / 桥梁函数 | 取证 → [practice/](practice/README.md) |
 | [vcpu-migration-affinity.md](vcpu-migration-affinity.md) | ★ vCPU 调度/迁移/亲和性变更的 PI/AVIC 处理 | MSI 迁移 → [msi-affinity-migration.md](msi-affinity-migration.md) |
 | [msi-affinity-migration.md](msi-affinity-migration.md) | ★ MSI 地址格式与亲和性迁移（Remapped vs Posted） | AMD 对照 → [amd-avic.md](amd-avic.md) |
-| [amd-avic.md](amd-avic.md) | ★ AMD AVIC：Guest Virtual APIC / IRTE GuestMode / GA Log | 失中断分析 → [amd-avic-lost-interrupt-analysis.md](amd-avic-lost-interrupt-analysis.md) |
+| [amd-avic.md](amd-avic.md) | ★ AMD AVIC：Guest Virtual APIC / IRTE GuestMode / GA Log / 软件 doorbell 注入（§4.3） | 失中断分析 → [amd-avic-lost-interrupt-analysis.md](amd-avic-lost-interrupt-analysis.md) |
 | [corrections.md](corrections.md) | 勘误 | 蒸馏 → AGENTS.md |
 
 ---
@@ -189,6 +189,12 @@ IRTE 两种格式与 PI Descriptor 字段详见 [posted-interrupts.md](posted-in
    `posted_vcpu` 的 IRTE 显式跳过（`irq_remapping.c:1176-1177`）。
 10. **#19 向量常量**：`POSTED_INTR_VECTOR=0xf2`、`POSTED_INTR_WAKEUP_VECTOR=0xf1`
     （irq_vectors.h:87-88），不是 0xf7/0xf6。
+11. **AVIC ≠ 只为 VFIO 服务**：纯软件 irqfd 注入与 guest IPI 同样走 doorbell 免 exit
+    注入（`svm.c:3827/3793`，无需 IOMMU）；只有直通设备 GA 模式才要 IOMMU。EOI 是
+    **边沿加速、电平 trap**（`kvm_host.h:1263`/`i8254.c:299` 注释）——纯边沿 MSI 全
+    生命周期 0 exit。**PIT reinject 默认整体 inhibit AVIC**（QEMU 默认
+    lost-tick-policy=delay），启用需 `-global kvm-pit.lost-tick-policy=discard`。
+    见 [amd-avic.md §4.3](amd-avic.md)、本章 corrections.md 勘误 19/20。
 
 本章勘误：[`corrections.md`](corrections.md)
 

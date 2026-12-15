@@ -1,6 +1,9 @@
 # AMD AVIC (Advanced Virtual Interrupt Controller) 详解
 
-> 基于 AMD IOMMU 规范 (amd-virtualization.pdf) | Linux 6.12.93 内核源码
+> 基于 AMD IOMMU 规范 (amd-virtualization.pdf, Rev 3.06) | Linux 6.12.93 内核源码
+>
+> 注：本地规范只有 IOMMU 卷，无 APM SVM/AVIC 章节；CPU 侧 AVIC 行为
+> （doorbell、IPI 加速、EOI trap）以内核代码/注释为证（见 §4.2 注与 §4.3）。
 > 
 > **对比参考**：Intel VT-d Posted Interrupts 见 [posted-interrupts.md](posted-interrupts.md)
 
@@ -23,6 +26,7 @@
 3. 对比 AMD AVIC 与 Intel VT-d PI 的异同
 4. 理解 GA Log (Guest vAPIC Log) 的作用
 5. 跟踪 Linux 内核中 AMD-Vi 的中断虚拟化实现
+6. 区分 doorbell 的三种中断源（KVM 软件注入 / guest IPI / IOMMU GA）与 EOI trap 边界（§4.3）
 
 ---
 
@@ -330,23 +334,227 @@ IOMMU 写入 vIRR 的计算 (amd-virtualization.pdf, Section 2.2.5.2):
    发送 doorbell        检查 GALogIntr
    中断给 pCPU          │
       │                  ├─ GALogIntr=1: 写入 GA Log
-   pCPU 收到            │                 使用 GATag
-   doorbell             │                 ├─ 调度 Guest
-      │                  │                 │  (设置 vCPU 为运行状态)
-   VM-Entry             │                 └─ 下次调度时处理
-   硬件自动评估         │
+   pCPU 在 guest 态     │                 使用 GATag
+   收到 doorbell        │                 ├─ 唤醒/调度 vCPU
+      │                  │                 │
+   硬件就地评估         │                 └─ 下次 VMRUN 时处理
    vIRR vs vPPR         ├─ GALogIntr=0: 不记录
-      │                  │                 中断留在 vIRR
-   vIRR > vPPR?         │                 等待下次调度
+   (不 VM-Exit、        │                 中断留在 vIRR
+    不 VM-Entry)        │                 等待下次调度
       │                  │
-   是: 自动注入          │
+   vIRR > vPPR?         │
+      │                  │
+   是: 硬件直接注入     │
    Guest 直接处理        │
    ★ 零 VM-Exit! ★      │
       │                  │
-   否: 不注入            │
-   等待更高优先级        │
-   中断或 vPPR 降低      │
+   否: 保持 pending     │
+   等待 vPPR 降低        │
 ```
+
+> **doorbell 的 CPU 侧行为（代码事实）**：IsRun=1 时 pCPU **已在 guest 态**，doorbell
+> 让硬件**就地**评估 vIRR 并注入，全程不 VM-Exit、也不 VM-Entry；"VMRUN 时评估"只是
+> vCPU 未运行（IsRun=0 → 唤醒 → 下次 VMRUN）的兜底路径。本地规范只有 IOMMU 卷
+> （Rev 3.06），无 APM SVM 章节，CPU 侧行为以内核注释为证：
+>
+> **源码引用**: `arch/x86/kvm/svm/svm.c:3811-3817` → `svm_complete_interrupt_delivery()`
+> "Signal the doorbell to tell hardware to inject the IRQ.  If the vCPU exits the guest
+> before the doorbell chimes, hardware will automatically process AVIC interrupts at
+> the next VMRUN."
+
+---
+
+### 4.3 纯软件路径：KVM doorbell 注入与 IPI 加速（无需 IOMMU）
+
+> 纠正一个常见误解："AVIC 只是解了 VFIO 直通设备直接投递中断"。
+> AVIC 的本职是 **CPU 侧 vAPIC 加速**（backing page + doorbell），doorbell 机制由
+> **三种中断源共用**；IOMMU GA 模式（§4.2）只是其中之一，也是唯一需要 IOMMU 的。
+> AVIC 启用只要求 NPT + CPUID AVIC（`avic.c:1235-1247`），与 IOMMU 无关；
+> IOMMU 相关维护全部被 `kvm_arch_has_assigned_device()` 门控（`avic.c:794/945/1057`）。
+
+**三种中断源，同一个 doorbell**：
+
+| 中断源 | 谁写 vIRR | 谁发 doorbell | 需要 IOMMU? |
+|---|---|---|---|
+| 模拟设备（QEMU/vhost → irqfd） | KVM 软件 `kvm_lapic_set_irr()` | KVM 软件 WRMSR `avic_ring_doorbell()` | ❌ |
+| guest vCPU 间 IPI | AVIC 硬件 | AVIC 硬件（目标在运行时） | ❌ |
+| 直通设备 MSI（VFIO，§4.2） | IOMMU 硬件（GA 模式） | IOMMU 硬件（IsRun=1 时） | ✅ |
+
+**软件注入调用链**（模拟设备 MSI 的 irqfd 快路径；in-kernel IOAPIC / KVM_IRQ_LINE
+同样汇聚到 `__apic_accept_irq`）：
+
+```
+QEMU/vhost 写 eventfd (irqfd)
+  → kvm_arch_set_irq_inatomic()             arch/x86/kvm/irq_comm.c:159
+  → kvm_irq_delivery_to_apic_fast()
+  → __apic_accept_irq() [APIC_DM_FIXED]     arch/x86/kvm/lapic.c:1352
+  → svm_deliver_interrupt()                 arch/x86/kvm/svm/svm.c:3827
+      ├─ kvm_lapic_set_irr(): vIRR 写入 backing page
+      │    (apic->regs 就是 AVIC backing page, avic.c:347)
+      └─ svm_complete_interrupt_delivery()  svm.c:3793
+          ├─ 目标在 guest 态 → avic_ring_doorbell()  ★ 目标侧零 VM-Exit
+          └─ 目标未运行     → kvm_vcpu_wake_up()     下次 VMRUN 处理
+```
+
+**源码引用**: `arch/x86/kvm/svm/svm.c:3827` → `svm_deliver_interrupt()`
+
+```c
+/* 来源: arch/x86/kvm/svm/svm.c:3827 */
+static void svm_deliver_interrupt(struct kvm_lapic *apic,  int delivery_mode,
+				  int trig_mode, int vector)
+{
+	kvm_lapic_set_irr(vector, apic);
+
+	/*
+	 * Pairs with the smp_mb_*() after setting vcpu->guest_mode in
+	 * vcpu_enter_guest() to ensure the write to the vIRR is ordered before
+	 * the read of guest_mode.  This guarantees that either VMRUN will see
+	 * and process the new vIRR entry, or that svm_complete_interrupt_delivery
+	 * will signal the doorbell if the CPU has already entered the guest.
+	 */
+	smp_mb__after_atomic();
+	svm_complete_interrupt_delivery(apic->vcpu, delivery_mode, trig_mode, vector);
+}
+```
+
+**源码引用**: `arch/x86/kvm/svm/svm.c:3793` → `svm_complete_interrupt_delivery()`
+
+```c
+/* 来源: arch/x86/kvm/svm/svm.c:3793 */
+void svm_complete_interrupt_delivery(struct kvm_vcpu *vcpu, int delivery_mode,
+				     int trig_mode, int vector)
+{
+	/*
+	 * apic->apicv_active must be read after vcpu->mode.
+	 * Pairs with smp_store_release in vcpu_enter_guest.
+	 */
+	bool in_guest_mode = (smp_load_acquire(&vcpu->mode) == IN_GUEST_MODE);
+
+	/* Note, this is called iff the local APIC is in-kernel. */
+	if (!READ_ONCE(vcpu->arch.apic->apicv_active)) {
+		/* Process the interrupt via kvm_check_and_inject_events(). */
+		kvm_make_request(KVM_REQ_EVENT, vcpu);
+		kvm_vcpu_kick(vcpu);
+		return;
+	}
+
+	trace_kvm_apicv_accept_irq(vcpu->vcpu_id, delivery_mode, trig_mode, vector);
+	if (in_guest_mode) {
+		/*
+		 * Signal the doorbell to tell hardware to inject the IRQ.  If
+		 * the vCPU exits the guest before the doorbell chimes, hardware
+		 * will automatically process AVIC interrupts at the next VMRUN.
+		 */
+		avic_ring_doorbell(vcpu);
+	} else {
+		/*
+		 * Wake the vCPU if it was blocking.  KVM will then detect the
+		 * pending IRQ when checking if the vCPU has a wake event.
+		 */
+		kvm_vcpu_wake_up(vcpu);
+	}
+}
+```
+
+**源码引用**: `arch/x86/kvm/svm/avic.c:373-379` → `avic_ring_doorbell()`（节选）
+
+```c
+/* 来源: arch/x86/kvm/svm/avic.c:373-379 */
+	int cpu = READ_ONCE(vcpu->cpu);
+
+	if (cpu != get_cpu()) {
+		wrmsrl(MSR_AMD64_SVM_AVIC_DOORBELL, kvm_cpu_get_apicid(cpu));
+		trace_kvm_avic_doorbell(vcpu->vcpu_id, kvm_cpu_get_apicid(cpu));
+	}
+	put_cpu();
+```
+
+`MSR_AMD64_SVM_AVIC_DOORBELL = 0xc001011b`（`arch/x86/include/asm/msr-index.h:659`），
+写入值是**目标 pCPU 的宿主 APIC ID**。doorbell 只是"通知消息"，不携带 guest 向量——
+guest 向量已由 `kvm_lapic_set_irr()` 先写进 backing page 的 vIRR（与 IOMMU GA 模式
+写的是**同一个页面**，这就是"软件路径与设备路径共用 doorbell"的含义）。
+
+**guest IPI 加速**：guest 写 ICR 发 Fixed/边沿触发 IPI 且目标都在运行时，硬件直接
+完成投递，**源侧与目标侧都不 exit**；硬件无法完成时（非 Fixed 投递模式、无效目标、
+目标未运行等）才在**源侧**产生 `AVIC_INCOMPLETE_IPI` exit 由 KVM 补完。
+
+**源码引用**: `arch/x86/kvm/svm/avic.c:547-551`（注释："AVIC hardware ... only
+virtualizes Fixed, Edge-Triggered INTRs"）、`avic.c:521-524`（注释："hardware has
+handled vCPUs that were in guest at the time of the IPI"）、`avic.c:533` →
+`avic_incomplete_ipi_interception()`
+
+**边界："免 exit 注入" ≠ "免 exit 的中断生命周期"**
+
+1. **EOI：边沿加速、电平 trap**（勘误 20 修正旧版"全 EOI trap"）：AVIC 硬件按
+   触发模式（TMR）区分——**边沿 EOI 由硬件完成（清 ISR/更新 PPR，不 exit）**；
+   **电平 EOI 产生 `AVIC_UNACCELERATED_ACCESS` trap**（`APIC_EOI` 在 trap 列表，
+   `avic.c:713`），KVM 模拟整个写以清 IOAPIC `remote_irr`、触发 ack notifier。
+   所以**纯边沿 MSI 的 EOI 0 exit**（与 Intel 同）；电平 IOAPIC 每中断 1 exit。
+   证据：`kvm_host.h:1263-1267` 注释（"AVIC doesn't support [EOI intercept] for
+   edge triggered interrupts"）、`i8254.c:299-306` 注释（"AVIC accelerates EOI
+   write and does not trap"）；电平 EOI 必须 trap，否则 IOAPIC `remote_irr` 无法清
+   （无 IOAPIC 相关 apicv inhibit）。`avic.c:746` 只看 offset 是 KVM 对**硬件已
+   产生的 exit** 的分类——硬件在 exit 前已按 TMR 过滤，边沿 EOI 根本不进 trap
+   列表。其它 trap 型写：ID/LDR/DFR/SPIV/ESR/LVT*/TMICT/TDCR（`avic.c:707-734`）；
+   TPR/CR8 不 exit（`avic.c:111`）。（本地无 APM 条文，代码结构+注释收敛结论。）
+2. **只省目标侧**：模拟设备的"源侧"（guest virtio kick → VM-Exit → QEMU/vhost）
+   照常 exit；doorbell 省掉的是**目标 vCPU 的注入 exit**。
+3. **目标未运行**：HLT/被抢占的 vCPU 走 `kvm_vcpu_wake_up()`，中断在下次 VMRUN
+   处理——HLT 本身已经 exit，"免 exit"只对正在 guest 态运行的 vCPU 成立。
+4. **非 Fixed 投递模式**（NMI/INIT/SIPI/SMI）走 `kvm_vcpu_kick()`
+   （`lapic.c:1363-1394`），仍会 exit。
+5. **x2APIC**：无 x2avic 硬件时 KVM 用 hybrid 模式——MSR 访问被拦截模拟，但
+   doorbell 注入仍可用（`avic.c:142-148` 注释）；嵌套虚拟化 inhibit AVIC
+   （`avic.c:585-589`）。
+
+**Intel 对照**："纯软件注入免 exit"不是 AMD 独有——Intel PI 的软件注入同样写 PIR +
+发 `POSTED_INTR_VECTOR` 通知（`vmx.c:4269` → `vmx_deliver_posted_interrupt()`，
+`vmx.c:4295`），硬件按 SDM 30.6 处理、不 exit。**apicv 的共性是软件注入也能免
+exit；需要 IOMMU 配合的只是设备直通投递（VT-d Posted / AMD GA 模式）。**
+
+**AMD vs Intel 的 EOI 加速：TMR 启发式 vs 逐向量 bitmap（代码结构推断）**
+
+EOI 不只是清本地 ISR 位，还有必须软件处理的副作用链（`apic_set_eoi`，
+`lapic.c:1489-1511`）：IOAPIC level-triggered 清 `remote_irr`（`ioapic.c:553-556`，
+不清则该 pin 中断卡死）、`kvm_notify_acked_irq` → VFIO INTx resamplefd
+（`ioapic.c:548`）、split irqchip 时 exit 到用户态通知 QEMU IOAPIC
+（`lapic.c:1474-1478`）、Hyper-V synic（`lapic.c:1505`）。"哪些向量的 EOI 需要
+软件介入"的精确判据是 `ioapic_handled_vectors`：level **或** pin 挂 ack notifier
+**或** RTC（`ioapic.c:292-295`；split 另扫 level MSI 路由，`irq_comm.c:427-431`）。
+
+- **Intel：逐向量 bitmap，表达精确判据**。VMCS EOI_EXIT_BITMAP0-3
+  （`vmx.c:6963-6966`），KVM 填入 `ioapic_handled_vectors`（`x86.c:10754`）。
+  硬件先虚拟化 EOI（更新 vISR/vPPR），仅 bitmap 向量产生 trap-like
+  `EXIT_REASON_EOI_INDUCED=45`（`vmx.c:5698-5705` → `kvm_apic_set_eoi_accelerated`，
+  `lapic.c:1513-1515` 注释）。**边沿但挂 notifier 的向量也 exit**（bitmap 看
+  notifier，不只看触发模式）。
+- **AMD：TMR 启发式，只看触发模式**。AVIC 加速边沿 EOI、trap 电平 EOI（见边界
+  第 1 条）。这等于用"边沿 ⇒ EOI 无软件副作用"做启发式——**对纯 MSI 成立，对
+  "边沿 + ack notifier" 失效**（PIT reinject 正是此类：PIT 边沿触发，却靠 EOI
+  ack notifier 重注丢失的 tick）。VMCB 无逐向量 bitmap（`svm.h:122-158`），
+  无法表达"边沿但需通知"，KVM 只能在 PIT reinject 启用时**整体 inhibit AVIC**
+  （`APICV_INHIBIT_REASON_PIT_REINJ`，`i8254.c:307-308`）。**这才是 AMD 接口缺口
+  的真实形状：不是"不会加速 EOI"，而是加速判据太粗（TMR），覆盖不了边沿+notifier。**
+- **PIT reinject 默认 inhibit AVIC（重要陷阱）**：`kvm_create_pit()` 调
+  `kvm_pit_set_reinject(pit, true)`（`i8254.c:701`）→ 设 PIT_REINJ inhibit →
+  AVIC 整体停用（`avic_deactivate_vmcb`，注入/IPI/APIC 访问/EOI 全退回 trap）。
+  QEMU 默认 `lost-tick-policy=delay`（`hw/i386/kvm/i8254.c:291-292`）**不发**
+  KVM_REINJECT_CONTROL → inhibit 保留 → **AVIC 默认静默失效**；只有
+  `lost-tick-policy=discard`（`i8254.c:263-267` 发 `pit_reinject=0`）才清 inhibit。
+  启用 AVIC 需 `-global kvm-pit.lost-tick-policy=discard`。（与 AGENTS.md 陷阱 #7
+  同类的"静默回退"坑。）
+
+> **侧栏：PIT reinject 是什么**
+> PIT = i8254 legacy 定时器（IRQ0）。其 hrtimer 按宿主时间到期，guest 可能来不及
+> 收（被抢占/关中断）→ "lost ticks"。`delay`（=reinject）策略不丢 tick：用
+> `pending`（待补注数）+ `irq_ack`（上一个是否已 EOI）两个原子量做闭环——
+> `pit_timer_fn` 累加 pending（`i8254.c:273`）；`pit_do_work` 仅在 irq_ack=1 时
+> 注入一个 tick 并把 irq_ack 清 0（`i8254.c:248-252`）；guest EOI 触发 ack
+> notifier `kvm_pit_ack_irq` 置 irq_ack=1、消费一个 pending、有剩余再 queue
+> （`i8254.c:209-215`）。**整个节流靠 EOI 通知驱动**，而 PIT 是边沿触发、AVIC
+> 加速边沿 EOI 不 trap → ack notifier 不触发 → tick 永远补不进 → 定时器停摆，
+> 故必须 inhibit AVIC。`kvm_create_pit` 无条件开 reinject，与 guest 是否真用 PIT
+> 无关——所以现代 guest（主用 APIC timer）也默认中招。
 
 ---
 
@@ -467,8 +675,8 @@ GA Log Entry 格式 (64-bit, amd-virtualization.pdf, Table 75):
 │  │ 4. 检查 IsRun:                                                   │    │
 │  │    · 如果 IsRun=1: 发送 doorbell 给 Destination pCPU             │    │
 │  │    · 如果 IsRun=0: 检查 GALogIntr, 可能写入 GA Log               │    │
-│  │ 5. pCPU 收到 doorbell (仅当 IsRun=1):                            │    │
-│  │    · VM-Entry 时硬件评估 vIRR vs vPPR                            │    │
+│  │ 5. pCPU 在 guest 态收到 doorbell (仅当 IsRun=1):                 │    │
+│  │    · 硬件就地评估 vIRR vs vPPR (不 VM-Exit/不 VM-Entry)          │    │
 │  │    · 如果 vIRR > vPPR: 自动注入, Guest 处理                      │    │
 │  │ 6. 如果 IsRun=0:                                                 │    │
 │  │    · 中断留在 vIRR, 等待 vCPU 调度                               │    │
@@ -515,15 +723,15 @@ GA Log Entry 格式 (64-bit, amd-virtualization.pdf, Table 75):
 │  │ 规范引用: Intel SDM Section 30.6                                  │    │
 │  └─────────────────────────────────────────────────────────────────┘    │
 │                                                                          │
-│  AMD IOMMU:                                                              │
+│  AMD AVIC (doorbell):                                                    │
 │  ┌─────────────────────────────────────────────────────────────────┐    │
-│  │ 硬件自动完成:                                                    │    │
-│  │   1. vIRR 已设置 (IOMMU 原子操作)                               │    │
-│  │   2. VM-Entry 时评估 vIRR vs vPPR                               │    │
-│  │   3. 如果 vIRR > vPPR: 注入中断                                 │    │
-│  │                                                                   │    │
-│  │ 触发时机: VM-Entry 时                                             │    │
-│  │ 规范引用: AMD APM Volume 2, Chapter 15 (AVIC)                    │    │
+│  │ 硬件自动完成:                                                    │
+│  │   1. vIRR 已设置 (IOMMU 原子操作 / KVM 软件写入)                │
+│  │   2. doorbell 到达且 pCPU 在 guest 态: 就地评估 vIRR vs vPPR    │
+│  │   3. 如果 vIRR > vPPR: 注入中断 (不 VM-Exit / 不 VM-Entry)      │
+│  │                                                                   │
+│  │ 兜底: vCPU 未运行 → 唤醒 → 下次 VMRUN 时评估                    │
+│  │ 代码证据: svm.c:3811-3817 注释 (本地规范无 APM SVM 卷)           │
 │  └─────────────────────────────────────────────────────────────────┘    │
 │                                                                          │
 │  关键差异:                                                                │
@@ -654,53 +862,35 @@ int amd_iommu_setup_guest_irte(struct irq_remap_ops *ops,
 **源码引用**: `arch/x86/kvm/svm/svm.c` (AMD SVM)
 
 ```c
-/* 来源: arch/x86/kvm/svm/svm.c (简化) */
-
-/* AMD SVM 的 AVIC 支持 */
-struct kvm_x86_ops svm_x86_ops = {
-    .name = "kvm_amd",
-    
-    /* AVIC (Advanced Virtual Interrupt Controller) */
-    .avic_init = svm_avic_init,
-    .avic_vcpu_load = svm_avic_vcpu_load,
-    .avic_vcpu_put = svm_avic_vcpu_put,
-    
-    /* 中断投递 */
-    .deliver_interrupt = svm_deliver_interrupt,
-    
-    /* ... */
-};
-
-/* AVIC 初始化 */
-int svm_avic_init(struct kvm *kvm)
-{
-    /* 分配 AVIC backing page */
-    /* 设置物理 APIC backing page */
-    /* 配置 AVIC 控制寄存器 */
-    
-    return 0;
-}
-
-/* vCPU 载入时更新 AVIC 状态 */
-void svm_avic_vcpu_load(struct kvm_vcpu *vcpu, int cpu)
-{
-    struct vcpu_svm *svm = to_svm(vcpu);
-    
-    /* 更新 IOMMU IRTE 的 Destination */
-    /* 设置 IsRun = 1 */
-    
-    /* 更新 AVIC physical APIC ID table */
-}
-
-/* vCPU 卸载时更新 AVIC 状态 */
-void svm_avic_vcpu_put(struct kvm_vcpu *vcpu)
-{
-    struct vcpu_svm *svm = to_svm(vcpu);
-    
-    /* 设置 IsRun = 0 */
-    /* 更新 IOMMU IRTE */
-}
+/* 来源: arch/x86/kvm/svm/svm.c:5196-5197, 5278-5279（ops 节选，非连续行） */
+	.vcpu_load = svm_vcpu_load,
+	.vcpu_put = svm_vcpu_put,
+	/* ... */
+	.deliver_interrupt = svm_deliver_interrupt,
+	.pi_update_irte = avic_pi_update_irte,
 ```
+
+```c
+/* 来源: arch/x86/kvm/svm/svm.c:1629-1636（节选） */
+	if (kvm_vcpu_apicv_active(vcpu))
+		avic_vcpu_load(vcpu, cpu);
+}
+
+static void svm_vcpu_put(struct kvm_vcpu *vcpu)
+{
+	if (kvm_vcpu_apicv_active(vcpu))
+		avic_vcpu_put(vcpu);
+```
+
+- **软件注入路径**（无需 IOMMU）：见 §4.3，`svm_deliver_interrupt()` →
+  `svm_complete_interrupt_delivery()` → `avic_ring_doorbell()`。
+- **IOMMU GA 模式切换**（仅直通设备）：`avic_pi_update_irte()`（`avic.c:937`），
+  被 `kvm_arch_has_assigned_device()` + `irq_remapping_cap(IRQ_POSTING_CAP)`
+  门控（`avic.c:945-947`），经 `irq_set_vcpu_affinity()` 进入 AMD IOMMU 驱动。
+- **vCPU 载入/卸载维护 IsRunning**：`avic_vcpu_load/put()`（`avic.c:1075/1119`）
+  更新 Physical APIC ID table 的 `IS_RUNNING` 位，并经
+  `avic_update_iommu_vcpu_affinity()`（`avic.c:1049`）同步 IRTE 的
+  Destination/IsRun——后者同样只在有直通设备时才做事。
 
 ---
 
@@ -734,8 +924,8 @@ void svm_avic_vcpu_put(struct kvm_vcpu *vcpu)
 │    · vAPIC Backing Page 与 vLAPIC 共享, 减少拷贝                         │
 │                                                                          │
 │  共同点:                                                                  │
-│    · 都实现零 VM-Exit 的中断注入                                          │
-│    · 都需要 IOMMU 和 CPU 的协同支持                                       │
+│    · 都实现零 VM-Exit 的中断注入 (含纯软件 irqfd 注入, 见 §4.3)           │
+│    · 设备直通投递需 IOMMU+CPU 协同; 纯软件注入只需 CPU apicv/AVIC         │
 │    · 性能差异主要在于实现细节, 而非架构本质                               │
 │                                                                          │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -801,12 +991,14 @@ cat /sys/kernel/debug/iommu/amd/events
 - amd-virtualization.pdf, Section 2.2.5 (Interrupt Remapping Tables)
 - amd-virtualization.pdf, Section 2.2.8 (Guest Virtual APIC Table)
 - amd-virtualization.pdf, Section 2.7 (Guest Virtual APIC Logging)
-- AMD64 APM Volume 2, Chapter 15 (Advanced Virtual Interrupt Controller)
+- AMD64 APM Volume 2, Chapter 15 (AVIC) — **本地未收录**（amd-virtualization.pdf 实为
+  IOMMU Spec Rev 3.06）；CPU 侧行为以内核代码/注释为证，见 §4.2 注与 §4.3
 
 **源码引用**:
 - `drivers/iommu/amd/amd_iommu_types.h` — IRTE 结构定义
 - `drivers/iommu/amd/iommu.c` — AMD-Vi 初始化与 IRTE 管理
 - `arch/x86/kvm/svm/svm.c` — KVM AMD SVM 与 AVIC 集成
+- `arch/x86/kvm/svm/avic.c` — doorbell / IPI 加速 / EOI trap 列表 / GA log notifier / irqbypass
 
 **相关文档**:
 - [posted-interrupts.md](posted-interrupts.md) — Intel VT-d Posted Interrupts

@@ -314,6 +314,60 @@ Remapped（`prepare_irte()` :1091/:1359），QEMU 完成路由/irqfd 后经
 
 ---
 
+## 勘误 19：amd-avic.md 把 AVIC 说成"只为 IOMMU 服务"、零 exit doorbell 路径写成"VM-Entry 时评估"（2026-12-14）
+
+- **概念错误 ①（doorbell 触发时机）**：§4.2/§6.2/§6.4 把 IsRun=1 的 doorbell 路径写成
+  "pCPU 收到 doorbell → VM-Entry → 硬件评估 vIRR"。IsRun=1 时 pCPU **已在 guest 态**，
+  doorbell 让硬件**就地**评估 vIRR 并注入，全程不 VM-Exit、也不 VM-Entry；
+  "VMRUN 时评估"只是 IsRun=0（未运行→唤醒）的兜底。证据：`svm.c:3811-3817` 注释
+  （"Signal the doorbell to tell hardware to inject the IRQ. If the vCPU exits the
+  guest before the doorbell chimes, hardware will automatically process AVIC
+  interrupts at the next VMRUN"）。§6.4 还引用了本地不存在的 "AMD APM Volume 2
+  Chapter 15"（`spec/amd-virtualization.pdf` 实为 IOMMU Spec Rev 3.06，见
+  `spec/README.md`），已改为代码证据并标注。
+- **概念错误 ②（AVIC 依赖 IOMMU）**：§8.2 "都需要 IOMMU 和 CPU 的协同支持"。
+  AVIC doorbell 由三种中断源共用：KVM 软件注入（irqfd → `svm_deliver_interrupt`，
+  `svm.c:3827` → `svm_complete_interrupt_delivery`，`svm.c:3793`）与 guest IPI
+  硬件加速（`avic.c:521-524/547-551` 注释）都**不需要 IOMMU**；只有 VFIO 直通
+  （GA 模式）需要（`avic_pi_update_irte` 被 `kvm_arch_has_assigned_device` +
+  `IRQ_POSTING_CAP` 门控，`avic.c:945-947`）。已新增 §4.3 覆盖纯软件路径。
+- **边界补充（免 exit 注入 ≠ 免 exit 生命周期）**：~~guest EOI 写必 trap，每个中断
+  仍至少一次 EOI exit~~ **（本条 EOI 结论已被勘误 20 推翻：AVIC 实为边沿 EOI 加速、
+  电平 EOI trap，纯边沿 MSI 全生命周期 0 exit）**。
+- **虚构代码块**：§7.3 的 `.avic_init = svm_avic_init` / `svm_avic_vcpu_load` /
+  `svm_avic_vcpu_put` 等 ops 与函数均不存在，已替换为真实 ops
+  （`svm.c:5196-5197/5278-5279`）与实际函数节选（同类问题见勘误 10-12）。
+
+---
+
+## 勘误 20：误判 AVIC "所有 EOI 都 trap"——实为边沿加速、电平 trap（2026-12-14，推翻勘误 19 的 EOI 结论）
+
+- **错误**：本轮问答（及勘误 19 原文、amd-avic.md §4.3 边界第 1 条/"为什么"小节
+  旧版）判定"AVIC 把所有 EOI 写都 trap，每个中断至少一次 EOI exit，边沿触发救不了"。
+  **错**。
+- **正确结论（代码结构 + 注释收敛，本地无 APM 条文）**：AVIC 按触发模式（TMR）
+  区分——**边沿 EOI 硬件加速、不 exit；电平 EOI 产生 `AVIC_UNACCELERATED_ACCESS`
+  trap**，KVM 模拟以清 IOAPIC `remote_irr`/触发 ack notifier。故**纯边沿 MSI 的
+  EOI 0 exit**（与 Intel 同）；用户"边沿触发就没问题"的直觉成立。
+- **证据**：① `kvm_host.h:1263-1267` 注释 "PIT reinject relies on EOI intercept,
+  which AVIC doesn't support for edge triggered interrupts"；② `i8254.c:299-306`
+  注释 "AMD SVM AVIC accelerates EOI write and does not trap"；③ 若全 EOI trap，
+  PIT_REINJ inhibit 对 AMD 无必要（EOI exit 会触发 ack notifier），但它存在且注释
+  明确归因 EOI 加速；④ 无 IOAPIC 相关 apicv inhibit，电平 EOI 必须 trap 否则
+  `remote_irr` 无法清；⑤ `avic.c:746` 只看 offset 是 KVM 对**硬件已产生 exit** 的
+  分类，硬件在 exit 前已按 TMR 过滤，边沿 EOI 不进 trap 列表。旧版误把"KVM 分类
+  只看 offset"当成"硬件不区分触发模式"。
+- **AMD 真实缺口**：不是"不会加速 EOI"，而是加速判据是 TMR 启发式，无法表达
+  "边沿 + ack notifier"（PIT reinject），故 KVM 整体 inhibit AVIC。Intel bitmap
+  看 notifier（不只看触发模式），逐向量精确表达。
+- **新陷阱（PIT reinject 默认 inhibit AVIC）**：`kvm_create_pit` →
+  `kvm_pit_set_reinject(true)`（`i8254.c:701/307`）设 `APICV_INHIBIT_REASON_PIT_REINJ`；
+  QEMU 默认 `lost-tick-policy=delay`（`hw/i386/kvm/i8254.c:291`）不清 → **AVIC
+  默认静默失效**，需 `-global kvm-pit.lost-tick-policy=discard`。
+- amd-avic.md §4.3 边界第 1 条与"为什么"小节已重写；勘误 19 的 EOI 结论由本条取代。
+
+---
+
 ## 总结
 
 第一轮审查发现 6 个事实错误（勘误 1-6），当时"统一以 `annotations.md` 为准"。
