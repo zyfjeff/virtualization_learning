@@ -499,6 +499,21 @@ lsmod | grep kvm
 ls /sys/kernel/debug/kvm/
 ```
 
+### 问题 4: function_graph 在 trace instance 里不可用 / 事件开了但缓冲 0 条
+
+两个独立的坑（2026-12-22 本机 6.8 实测）：
+
+- **旧内核 instance 没有 function_graph**：`cat instances/<name>/available_tracers`
+  里看不到 `function_graph`（顶层 `available_tracers` 却有）。function_graph 支持
+  instance 是 6.12 才加的（`.allow_instances = true`，
+  `kernel/trace/trace_functions_graph.c:1404`；instance 可见性门控
+  `kernel/trace/trace.c:4881`）。**6.8 等旧内核要用 function_graph 只能在顶层
+  tracefs**，按测量纪律先保存 `current_tracer`/`set_graph_function`/`set_ftrace_pid`
+  再改、用完显式恢复。hist trigger 不受此限制，instance 里照常可用。
+- **事件 `enable=1` 但 `trace` 缓冲 0 条**：检查 `tracing_on` 是否为 1。
+  hist trigger 计数独立于 `tracing_on`（关着也累计），但 **trace 缓冲记录需要
+  `tracing_on=1`**。上一轮实验若把 `tracing_on` 置 0 没恢复，下一轮事件就静默丢光。
+
 ---
 
 ## 参考资料
@@ -518,3 +533,19 @@ ls /sys/kernel/debug/kvm/
 > 设计矩阵：[`phase11-debugging/crash-live-experiments.md`](../../phase11-debugging/crash-live-experiments.md)；
 > 方法论与生产纪律：[`phase11-debugging/crash-live.md`](../../phase11-debugging/crash-live.md)。
 > 只读取证，复用 `scripts/crash/` 基础设施（crash-probe + 黄金链快照）。
+
+---
+
+## 🔬 边界差分 / halt-poll 动态实验（ex6/ex7，带脚本）
+
+2026-12-22 交互式复习中验证并沉淀的两个实验（负载源码 + `run.sh` 测量助手，五段式）：
+
+| 实验 | 验证的理论 | 运行 |
+|------|-----------|------|
+| [`ex6-exit-boundary`](ex6-exit-boundary/README.md) | ① VM-Exit ≠ ② ioctl 返回；CPUID 内核闭环（②≈0）、PIO ①:②=1:1 | `sudo ex6-exit-boundary/run.sh` |
+| [`ex7-halt-poll-window`](ex7-halt-poll-window/README.md) | halt-poll 窗口 per-vCPU 自适应 grow/shrink；空闲窗口 0、短 halt 命中 | `sudo ex7-halt-poll-window/run.sh` |
+
+> 与上面手工练习的区别：这两个带 `run.sh`（自动建 trace instance + hist/tracepoint + 差分），
+> guest 负载仍需你在串口手动执行（脚本会提示）。判据与实测参考见各实验 README。
+> 关键陷阱：串口输出本身制造 IO exit（观测者效应）；`tracing_on=1` 才记录 trace 缓冲；
+> 本机 `halt_poll_ns_shrink=0` 与源码默认 2 的版本漂移。

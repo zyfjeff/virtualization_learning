@@ -110,3 +110,33 @@
   同类的无出处推算（AGENTS.md 性能单一来源规则）。已改写为
   "省的是 user↔kernel 往返次数，倍数待实测 → phase10"。
 - **已同步修正**: `annotations.md`、`kvm-framework.md`
+
+## 勘误 6：memslot 已删 vs backing 已 unmap，缺页走向截然不同（概念性陷阱）
+
+- **发现日期**: 2026-12-22（phase0 交互式复习，学员质疑"会不会出现 unhandled fault 的
+  vCPU 错误"触发逐段核查；讲授者此前口述链条有误，已纠正）
+- **陷阱**: 以为"slot 还在但 backing 已 unmap"时，guest 访问会优雅降级成
+  `KVM_EXIT_MMIO`。实际要分两种情况，走向完全不同：
+
+  | 情况 | pfn | 处理函数 | 走向 | 结果 |
+  |------|-----|---------|------|------|
+  | **slot 已删**（GPA 无 slot） | `KVM_PFN_NOSLOT` | `kvm_handle_noslot_fault`（`mmu.c:3303`） | `RET_PF_EMULATE` → 指令模拟 | `KVM_EXIT_MMIO`，QEMU 当未分配 MMIO 处理 |
+  | **slot 还在、HVA 无映射** | `KVM_PFN_ERR_FAULT` | `kvm_handle_error_pfn`（`mmu.c:3280`） | **`-EFAULT`**（不是 `RET_PF_EMULATE`） | KVM_RUN 返回 -EFAULT，QEMU 报 "kvm run failed"，**VM 停掉** |
+
+- **证据链**（Linux 6.12.93 / QEMU 10.1.0-rc2）:
+  - `hva_to_pfn`（`virt/kvm/kvm_main.c:2954`）：GUP-fast/slow 均失败 →
+    `vma_lookup==NULL`（HVA 无映射）→ `KVM_PFN_ERR_FAULT`。
+  - `kvm_handle_error_pfn`（`mmu.c:3280`）：只有 `KVM_PFN_ERR_RO_FAULT`
+    （写读仅读 slot）返回 `RET_PF_EMULATE`；`KVM_PFN_ERR_HWPOISON` 发信号 +
+    `RET_PF_RETRY`；**`KVM_PFN_ERR_FAULT` 返回 `-EFAULT`**。
+  - `kvm_mmu_page_fault`（`mmu.c:6106`）：`if (r < 0) return r;`（`:6147`）→
+    `-EFAULT` 一路上抛 → `vcpu_run` `if (r<=0) break` → KVM_RUN ioctl 返回 -EFAULT。
+  - QEMU `kvm_cpu_exec`（`accel/kvm/kvm-all.c:3154`）：`run_ret<0` 且非
+    EINTR/EAGAIN、非 `(-EFAULT && KVM_EXIT_MEMORY_FAULT)` →
+    `fprintf "error: kvm run failed %s"`，`ret=-1` → vCPU 致命错误。
+- **推论**: 宿主内核**不 oops**（受控错误返回），但 **VM 会被 QEMU 杀掉**。
+  "宿主不崩" ≠ "VM 存活"。运行中的 guest **必须先 remove slot 再 unmap**：
+  先删 slot，访问走 noslot→MMIO（可处理）；先 unmap 留 slot，访问走
+  -EFAULT（杀 VM），不只是"读到垃圾数据"。guest 已暂停时无访问，两种顺序皆可。
+- **命名注意**: 6.12 的处理函数是 `kvm_handle_error_pfn`，**不存在
+  `kvm_handle_bad_page`**（旧名/口误）。
