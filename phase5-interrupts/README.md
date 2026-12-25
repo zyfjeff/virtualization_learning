@@ -221,3 +221,16 @@ IRTE 两种格式与 PI Descriptor 字段详见 [posted-interrupts.md](posted-in
 
 - **Phase 6（virtio）**：半虚拟化设备的中断（ioeventfd/irqfd）对比直通
 - **本章进阶**：AMD AVIC 失中断分析、嵌套虚拟化 PI
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— **没有 APICv/PI 的中断虚拟化**。
+  `enable_apicv = 0`（该变量在 kvm.ko，`x86.c:229`；PVM 的 `hardware_setup()` 覆盖它。
+  注意 `enable_apicv` **是**模块参数，但注册在 **kvm_intel**（`vmx/vmx.c:114`），
+  PVM 下不加载 kvm_intel ⇒ 该 sysfs 文件不存在），
+  `pvm_deliver_interrupt()` 只有 `set_irr` + `KVM_REQ_EVENT` + `kvm_vcpu_kick`
+  ⇒ **每个中断都要 exit**，与本章 Posted 路径的 0 VM-Exit 形成干净对照
+  （同一个 irqfd、同一个 virtio 设备，差异**不在** phase6 那一层）。三个值得对照的点：
+  ① PVM 的注入是**就地完成、不可撤销**的，所以 `cancel_injection` 必须是 no-op
+  ——VMX 的可撤销性来自"注入被硬件推迟到 VM-Entry"；
+  ② 中断窗口靠 PVCS 的 `IP` 位 + guest 主动发 `PVM_HC_IRQ_WIN`，不是硬件 window-exiting；
+  ③ **迁移结论相反**：本章 vCPU 迁移**不写 IRTE**（AGENTS.md #18），
+  PVM 迁移**会**失效 ASID——因为一个的信息在设备侧 IRTE/PID，一个在本 CPU 的 TLB。
+  → [phase12 pvm-vs-vmx §5](../phase12-pvm-practice/pvm-vs-vmx.md)、annotations A6

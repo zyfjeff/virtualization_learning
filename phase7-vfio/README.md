@@ -758,6 +758,17 @@ dmesg | grep -i iommu
 
 - **Phase 8（时钟虚拟化）**：直通设备的时钟/TSC 处理
 - **本章进阶**：IOMMUFD 嵌套翻译（phase3）、MSI-X Posted 实测（phase5 ex4）
+- **★ 边界对照**：[phase12 PVM](../phase12-pvm-practice/README.md) ——
+  **VT-d Posted 投递路径在 PVM 下不可用**，直通设备的中断无法走 §3.3 的 Posted 模式。
+  **真正的门是 `enable_apicv`**：`kvm_arch_has_irq_bypass()` 返回
+  `enable_apicv && irq_remapping_cap(IRQ_POSTING_CAP)`（6.12.93 `arch/x86/kvm/x86.c:13660-13663`），
+  PVM 置 `enable_apicv = 0` ⇒ bypass 路径根本不进入，`pi_update_irte`/`pi_start_assignment`
+  **压根不会被调用**（`pvm_x86_ops` 也确实没实现这两个 op，见 phase12 annotations A1 差集表）。
+  注意这两个 op 是 `KVM_X86_OP_OPTIONAL`，NULL 静态调用返回 0（"成功"），
+  所以**光看"没实现"不足以判断行为**，要看门控。
+  DMA 映射侧（VFIO/IOMMU）不受影响，但"中断零 VM-Exit"这个收益拿不到。
+  → 说明本章的收益有一部分**依赖 CPU 虚拟化后端**，不是 VFIO 单独能保证的。
+  → [phase12 annotations A1/Q1.2](../phase12-pvm-practice/annotations.md)
 
 ---
 

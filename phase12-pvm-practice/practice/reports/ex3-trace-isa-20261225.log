@@ -1,0 +1,78 @@
+════════════════════════════════════════════════════════════════
+  ex3 kvm:kvm_exit 的 isa 分支与 reason 翻译
+════════════════════════════════════════════════════════════════
+【理论】 annotations A7 + AGENTS.md 性能硬约束 #3。
+【预测】 P1 isa 1/2/3；P2 ERETU=196608；P3 FAILED_VMENTRY=1025（例外）；
+        P4 内部 1024 ≠ 上报 65536；P5 格式用空格故 reason= 抓不到（但未列向量走 0x 回退）；
+        P6 6.12.93 源码无 exit_reason_full/无 PVM=3；运行内核 tracefs 另有 isa —— 两者分开。
+
+【操作 1】 从 trace.h 读 isa 常量（只读）。
+【对照 1】 P1
+  PASS KVM_ISA_VMX = 1
+  PASS KVM_ISA_SVM = 2
+  PASS KVM_ISA_PVM = 3
+
+【操作 2】 从 pvm.h 读 SHIFT 与各 reason 的序号，算出数值。
+  PVM_EXIT_REASONS_SHIFT = 16
+
+【对照 2】 P2：合成原因 = 序号 << SHIFT
+  PASS SHIFT = 16
+  PASS SYSCALL = 1UL << 16 = 65536
+  PASS HYPERCALL = 2UL << 16 = 131072
+  PASS ERETU = 3UL << 16 = 196608
+  PASS INTERRUPT = 4UL << 16 = 262144
+  PASS INT80 = 5UL << 16 = 327680
+
+【对照 3】 P3/P4：最容易算错的两处
+  PASS P3 FAILED_VMENTRY = 1025（**不是** 6<<16=393216）
+  PASS P4 内部 PVM_SYSCALL_VECTOR = 1024 ≠ 上报 SYSCALL 65536
+  PASS P3b 宏名拼写确为 VMETNRY（源码 typo）——grep VMENTRY 会漏
+
+【对照 4】 P5：TP_printk 的渲染方式
+  PASS P5a PVM 分支用 __print_symbolic(exit_reason, PVM_EXIT_REASONS) ⇒ 文本打符号名
+  PASS P5b VMX 分支有 & 0xffff 掩码，PVM 分支没有（合成原因就在高位）
+  推论（已收窄，勿过度概括）
+        · TP_printk 格式是 "reason %s"（**空格，不是等号**），所以 `reason=[0-9]`
+          这种 grep 在任何后端都零命中——AGENTS.md 性能硬约束 #3 成立。
+        · 但"文本一定是符号名"**不成立**：PVM_EXIT_REASONS 未列全 0..31，
+          未列出的向量会走 __print_symbolic 的**十六进制回退**。
+  PASS P5c PVM_EXIT_REASONS **不含** NP_VECTOR(11) ⇒ #NP 退出会渲染成 0xb 而非符号名
+  PASS P5d 回退机制在 6.12.93 核实：trace_print_symbols_seq 未匹配时打 0x%lx（trace_output.c:119）
+        · 要十进制数字必须在 BPF 里读 args->exit_reason，并同时读 args->isa 才能正确翻译。
+
+【操作 5】 读本机 kvm:kvm_exit 的 format（**只 cat，不写任何 tracefs 文件**）。
+【对照 5】 P6 —— 注意区分**两个不同内核**的证据
+  PASS P6-源码 **6.12.93** trace.h 无 exit_reason_full（AGENTS.md #3 的基线证据）
+  PASS P6-源码 6.12.93 **只有** VMX=1/SVM=2，无 PVM=3（PVM=3 仅存在于 PVM 树）
+  注意 下面是**运行内核 6.8.0-51-generic** 的 tracefs 观测，**不是** 6.12.93 的证据。
+  format: /sys/kernel/tracing/events/kvm/kvm_exit/format
+  PASS P6a 运行内核(6.8.0-51-generic) kvm_exit 有 isa 字段
+  PASS P6b 运行内核(6.8.0-51-generic) 无 exit_reason_full（与 6.12.93 源码结论一致，但属独立观测）
+  字段列表：
+    unsigned short common_type
+    unsigned char common_flags
+    unsigned char common_preempt_count
+    int common_pid
+    unsigned int exit_reason
+    unsigned long guest_rip
+    u32 isa
+    u64 info1
+    u64 info2
+    u32 intr_info
+    u32 error_code
+    unsigned int vcpu_id
+
+【运行类：待实测】
+  待实测 真实 PVM guest 的 kvm_exit 事件流（需 kvm-pvm.ko + PVM guest kernel）。
+    本机 ex1 已判定不可加载 PVM；本章不产出任何运行数据或性能数字。
+    采集时应同时记录 isa 与 exit_reason，判据：isa==3 且 reason 落在
+    {异常向量 0..31} ∪ {65536,131072,196608,262144,327680,1025}。
+    缺口登记：corrections.md；补齐后汇入 phase10/index.md 并分级。
+════════════════════════════════════════════════════════════════
+【结论与反馈】 PASS=20 FAIL=0 INCONCLUSIVE=0
+  · 确认：tracepoint 是复用的，差异被 isa 字段吸收——这是 KVM 框架资产的一部分。
+  · 确认：FAILED_VMENTRY 是 <<16 规则的例外，照规则外推会算错。
+  · 引出下一个问题：既然 trace 复用，kvm_stat 的计数器也复用吗？
+    → annotations A6/Q6.3 末尾：irq_window_exits 复用但成因不同（hypercall 而非硬件退出）。
+  · 下一实验：ex4-packaging-factcheck.sh（工程配置与内核源码是否对得上）。
+════════════════════════════════════════════════════════════════

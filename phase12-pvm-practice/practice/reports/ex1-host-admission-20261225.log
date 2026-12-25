@@ -1,0 +1,58 @@
+════════════════════════════════════════════════════════════════
+  ex1 PVM 宿主准入门 + 地址窗口复算
+════════════════════════════════════════════════════════════════
+【理论】 pvm.c:3260 六个 CPU 门 + host_mmu.c:43-60 两个地址空间门。
+        PVM 不需要 VT-x/AMD-V，但禁止 KPTI/FRED/KASLR-memory/KASAN。
+【预测】 P1 FSGSBASE/RDTSCP/CX16 PASS；P2 KPTI 门 FAIL；P3 KASLR 门 FAIL；
+        P4 窗口起点 == KASAN shadow 起点；P5 本机不可加载 PVM。
+
+【操作 1】 读 /proc/cpuinfo 与 /proc/cmdline（只读）。
+  运行内核: 6.8.0-51-generic
+
+【对照 1】 逐个准入门（判据：源码判断式的取反）
+  读法 PASS = 该门放行；FAIL = 该门拦住 PVM。
+        **FAIL 不等于实验失败**——P2/P3 预测的就是这两处 FAIL。
+        实验成败看【对照 3】的 P5 是否与预测一致。
+  PASS 门 FSGSBASE 具备（pvm.c:3279）
+  PASS 门 RDTSCP 具备（pvm.c:3283）
+  PASS 门 CMPXCHG16B 具备（pvm.c:3287）
+  FAIL 门 KPTI 必须关：cpuinfo 含 pti ⇒ PTI 已启用 → -EOPNOTSUPP（pvm.c:3271）
+  PASS 门 FRED 必须关：cpuinfo 无 fred（pvm.c:3275）
+  FAIL 门 KASLR 必须关：CONFIG_RANDOMIZE_MEMORY=y 且 cmdline 无 nokaslr ⇒ memory randomization 生效（host_mmu.c:57）
+  PASS 门 KASAN 必须关：/boot/config-6.8.0-51-generic 未启用 CONFIG_KASAN（host_mmu.c:53）
+  NOTE 门 CPUID faulting 仅在模块参数 cpuid_intercept=1 时要求；
+        默认 enable_cpuid_intercept=0（pvm.c:35，权限 0444）⇒ 本门默认不适用。
+        （本机具备 cpuid_fault，即使打开该参数也能过门）
+
+【操作 2】 按 host_mmu.c:26-32 + pvm.h:61-67 复算 guest 窗口。
+  源码检出: /root/code/pvm-src-check/pvm-612
+  常量来源：host_mmu.c 的 *_MAPPING_END / *_SHADOW_START + pvm.h 的 PT_L*_SHIFT/DEFAULT_RANGE_*（已解析，非硬编码）
+  L4 窗口: 0xffffec0000000000 .. 0xfffffc0000000000   （pml4 index 472..504）
+  L5 窗口: 0xffdf000000000000 .. 0xffff000000000000   （pml5 index 479..511）
+
+【对照 2】 P4：窗口起点 vs PVM 自己声明的 KASAN shadow 常量
+  注意 这是**自洽性**检查（常量出自 host_mmu.c:26-27），不是独立推导。
+  PASS L4_START == PVM_KASAN_L4_SHADOW_START (0xffffec0000000000)
+  PASS L5_START == PVM_KASAN_L5_SHADOW_START (0xffdf000000000000)
+
+【对照 2b】 与上游 KASAN_SHADOW_START 对比（结论分层级不同）
+  上游 KASAN_SHADOW_START: 4 级=0xffffec0000000000  5 级=0xffdffc0000000000
+  PASS 4 级：PVM 窗口起点 == 上游 KASAN_SHADOW_START
+  PASS 5 级：PVM(0xffdf000000000000) != 上游(0xffdffc0000000000) ⇒ 确认**不相等**（corrections W9 待核实其理由）
+  PASS pml4_index_start/end == 472/504（host-environment.md §3 表）
+
+【对照 3】 P5：本机当前能否加载 kvm-pvm.ko
+  PASS P5 成立：至少一道地址空间/KPTI 门不通过 ⇒ 本机当前不可加载 PVM
+        （这是设计约束，不是配置疏忽——见 host-environment.md §2 推导）
+
+  NOTE 本实验**没有**尝试 insmod。宿主准入是必要条件不是充分条件：
+        还需要 PVM guest kernel 与匹配的 kvm.ko（见 vmm-integration.md §3.2）。
+════════════════════════════════════════════════════════════════
+【结论与反馈】 PASS=11 FAIL=2 INCONCLUSIVE=0
+  · 确认：PVM 的"不需要硬件虚拟化"≠"不需要任何硬件特性"。
+  · 确认：nokaslr 的要求可从 guest 地址窗口必须固定推导出来（host-environment.md §2）。
+  · 引出下一个问题：这些门在源码里是"每主机一次"，而 VMX 是"每 CPU 一次"——
+    为什么？→ annotations.md A2/Q2.2；对照 phase1 的 VMXON 路径。
+  · 下一实验：ex2-ops-coverage.sh（vendor 抽象的边界量化）。
+  · 若 P4 出现 FAIL：说明本章算术有误，按 AGENTS.md 记 corrections.md（概念性错误）。
+════════════════════════════════════════════════════════════════

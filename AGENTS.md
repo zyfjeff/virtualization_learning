@@ -149,7 +149,7 @@ int vmx_sync_pir_to_irr(struct kvm_vcpu *vcpu)
 3. `kvm:kvm_exit` 在 **trace 文本**里打的是符号名（`reason MSR_WRITE`），在 **BPF** 里
    `args->exit_reason` 才是数字；6.12.93 **没有** `exit_reason_full` 这个字段。
    按 `reason=[0-9]` 去 grep trace 永远抓不到东西。字段与译名链路唯一来源：
-   `phase11-debugging/annotations.md` §1.1。
+   `phase11-debugging/annotations.md` §1。
 
 ## 常用命令
 

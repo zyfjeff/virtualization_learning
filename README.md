@@ -23,6 +23,8 @@
 - ★ KVM性能优化技术：PLE 与超卖自救 (phase10) / halt-polling (phase0) / VPID (phase1) / APICv (phase5)
 - ★ 性能测量方法论：观测者扰动预算 + 跨 phase 结论索引 (phase10)
 - ★ KVM调试与测试 (ftrace, perf kvm stat, selftests, bpftrace)
+- ★ **真实项目对照组 (phase12 PVM)**：KVM 的第三个 vendor 后端 `kvm-pvm.ko`，**不需要 VT-x**，
+  guest 内核跑在硬件 CPL=3、用影子页表+PCID 替代 EPT。用它把前 11 章"硬件给的"与"框架给的"分开
 
 ## 环境信息
 
@@ -125,6 +127,14 @@ kvm-study/
 │   ├── case-studies.md          ← 3个端到端案例
 │   ├── corrections.md           ← 11条常见错误
 │   └── practice/                ← 3个场景实验
+├── phase12-pvm-practice/        ← ★ 第十二阶段：PVM 实战——把 VT-x 从 KVM 里拿掉
+│   ├── README.md                ← 第一性原理 + 三方 VMM 对比 + 问题链入口
+│   ├── pvm-vs-vmx.md            ← ★ 12 维度对照（谁替代了谁，证据在哪）
+│   ├── annotations.md           ← 7 条问题链（准入门/ops/进出guest/直切/MMU/事件/trace）
+│   ├── host-environment.md      ← ★ 宿主准入条件 + 从地址窗口推导 nokaslr
+│   ├── vmm-integration.md       ← ★ OOT 打包/版本矩阵/Firecracker·Kata·CubeSandbox 验证
+│   ├── corrections.md           ← 20 条概念陷阱 + 11 项待核实登记
+│   └── practice/                ← 4 个只读取证实验（本机可直接跑）
 ├── examples/                    ← 可运行示例代码 (★ 重点!)
 │   ├── README.md                ← 示例索引（配合 phase / 构建运行 / 安全提示）
 │   ├── kvm-api-demo/            ← KVM API用户空间演示 (C语言)
@@ -238,6 +248,7 @@ sudo bpftrace examples/bpf-programs/trace-vmexit.bpf
 | 9 | ★ 毕业建造：最小 VMM | 持续 | 全部（KVM API 综合） | - | kvm-api-demo 起步 |
 | 10 | ★ 性能测量方法论 + 独占机制 + 结论索引 | 1-2周 | vmx.c(PLE), mmu.c(大页/PML), x86.c(主时钟) | ✓ | bench-*.sh（E1–E5） |
 | 11 | ★ KVM运行时调试与诊断 | 1周 | trace.h, vmx.c(exit), x86.c(exception) | - | 3个场景实验 + bpftrace脚本集 |
+| 12 | ★ PVM 实战：拿掉 VT-x 的 KVM | 1周 | pvm/pvm.c, pvm/host_mmu.c, asm/switcher.h | ✓ | ex1–ex4（只读，本机可跑） |
 
 > 建议阅读顺序（子系统间依赖）：phase2 → **phase3(IOMMU)** → phase4(PCIe) → phase5(中断) → phase7(VFIO)；
 > phase3 同时是 phase7(VFIO) 的地基，phase4 提供 ACS/ATS 物理基础。phase9 毕业建造建议放在 0-8 之后。
@@ -256,7 +267,12 @@ sudo bpftrace examples/bpf-programs/trace-vmexit.bpf
 - ✓ ★ 调试与测试专题 (phase11): 场景驱动的运行时诊断（启动失败/vCPU退出/性能瓶颈）
   + 完整 trace events 目录 + 12 个 bpftrace 脚本 + 4 个场景实验（含 crash live
   结构状态取证）+ 27 条勘误
+- ✓ ★ **PVM 实战对照 (phase12)**：引入真实上游项目 `virt-pvm/linux`（分支 `pvm-612`，
+  Linux **6.12.33**）+ 打包工程 `pvm-context` 作为跨章对照组。
+  用 `vt_x86_ops` **103** vs `pvm_x86_ops` **82** 个函数 op 的差集量化 vendor 抽象边界；
+  phase0/1/2/5/6/7/8/9/10/11 各有指针小节。**注意这是与课程主线不同的版本基线**
 - ✓ 所有 trace events 和函数行号均基于 6.12.93 实际源码验证
+  （phase12 的 PVM 行号基于 6.12.33 的 `pvm-612` 分支，已在该章显式标注）
 
 ## 快速开始
 

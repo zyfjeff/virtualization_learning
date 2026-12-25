@@ -1,0 +1,58 @@
+════════════════════════════════════════════════════════════════
+  ex4 打包工程 ↔ 内核源码 交叉核查
+════════════════════════════════════════════════════════════════
+【理论】 vmm-integration §1-4 + host-environment §6。
+【预测】 P1 无补丁/无 tools/pvm-oot；P2 同名 base 不同 commit；P3 键名不统一；
+        P4 nokaslr 双向对上；P5 nopti 缺失→INCONCLUSIVE；P6 官方 FC；P7 6.12.33 对齐。
+
+【操作 1】 统计 pvm-context 的补丁与 profile 目录。
+  受版本控制文件数: 77   .patch 文件数: 0
+【对照 1】 P1
+  PASS P1a .patch 文件数 = 0（本仓不含适配补丁）
+  PASS P1b tools/pvm-oot/ 不存在 ⇒ profile= 路径指向 base 仓
+  PASS P1c README 自述为 OOT 打包/验证工程
+
+【操作 2】 遍历 targets/*/*/manifest.txt。
+【对照 2】 P2/P3
+  PASS P2a target 数 = 6
+    6.6.102-7.alnx4.x86_64       host-pvm-66-oot-pr29     81ef3645
+    6.18.54-121.166.amzn2023.x86_64 host-pvm-612-oot-pr29    d7518a5b
+    6.12.0-267.el10.x86_64       host-pvm-612-oot-pr29    3f8daf19
+    6.6.119-52.9.oc9.x86_64      host-pvm-66-oot-pr29     2b93c344
+    6.8.0-139-generic            host-pvm-66-oot-pr29     81ef3645
+    7.0.0-30-generic             host-pvm-612-oot-pr29    d7518a5b
+  PASS P2b 同名 base 对应不同 base_commit ⇒ base 名只是"线"标签
+  PASS P3 存在缺少 profile_commit 的 manifest（键名不统一，解析脚本需注意）
+
+【操作 3】 把工程配置里的宿主约束与内核源码判断对照。
+【对照 3】 P4/P5
+  PASS P4a 工程配置要求 nokaslr
+  PASS P4b 源码有对应判断 host_kaslr_enabled()（host_mmu.c:43）⇒ 双向对上
+  INCONCLUSIVE P5 源码要求关 KPTI（pvm.c:3271），但工程配置未写 nopti。
+        可能目标发行版默认已关 PTI —— **本机无法确认**，按 §3.5 标 INCONCLUSIVE。
+
+【操作 4】 检查 Firecracker 来源与安装校验。
+【对照 4】 P6
+  PASS P6a 下载地址是官方 GitHub releases
+      55:FIRECRACKER_VERSION="${FIRECRACKER_VERSION:-1.17.0}"
+  PASS P6b 存在 FIRECRACKER_ARCHIVE_SHA256 pin（完整性证据；--version 只证版本号）
+      59:FIRECRACKER_ARCHIVE_SHA256="${FIRECRACKER_ARCHIVE_SHA256:-06094a1108a
+  PASS P6b' 安装脚本另校验 firecracker --version 与 pin 版本一致
+  PASS P6c 测试脚本确实取 modinfo -n 并与 updates/pvm-oot 路径比较（防"跑错对象"）
+  PASS P6d 已识别判据缺口：候选含 kvm_amd ⇒ 该测试**可在非 PVM 后端下通过**（vmm-integration §4.1 须注明）
+
+【操作 5】 对照 guest config pin 与 PVM 源码树版本。
+【对照 5】 P7
+  guest config: pvm-guest-6.12.33.config
+  PVM 源码树版本: 6.12.33
+  PASS P7 guest config 文件名含 6.12.33，与源码树一致 ⇒ 同一条开发线
+════════════════════════════════════════════════════════════════
+【结论与反馈】 PASS=14 FAIL=0 INCONCLUSIVE=1
+  · 确认：本仓是打包/验证工程；核查 PVM 实现必须另取 virt-pvm/linux。
+  · 确认：VMM 侧零改动有硬证据（官方 FC releases + --version 校验）。
+  · 确认："能启动"不等于"跑的是被测对象"——模块身份校验是必要判据。
+  · INCONCLUSIVE 不是失败：nopti 一条诚实留白，已登记 corrections.md 待核实。
+  · 引出下一个问题：Kata/CubeSandbox 的验证**结果**在哪？
+    → 在被 gitignore 的 per-run artifacts 里，本仓只有脚本（vmm-integration §6）。
+  · 取证链回到起点：ex1 的准入门 → ex2 的抽象边界 → ex3 的观测口径 → ex4 的工程交付。
+════════════════════════════════════════════════════════════════

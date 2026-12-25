@@ -117,6 +117,18 @@ VFIO 直通，最后与 QEMU/Firecracker 对标性能。
 
 - **Phase 10（性能测量）**：给你的 VMM 做可信的性能测量（测量纪律 + 结论分级）
 - **Phase 11（调试诊断）**：VMM 出问题时怎么定位（ftrace/perf/bpftrace）
+- **★ 实战检验**：[phase12 PVM](../phase12-pvm-practice/README.md) —— 只要你的 minivmm
+  **只依赖 KVM ABI**，VMM 侧就能不改一行代码换到另一个后端（PVM，不需要 VT-x）。
+  这是检验"你有没有偷偷依赖 VMX 细节"的试金石：
+  若代码里出现了对 VMCS 退出编号、EPT、APICv 的假设，换后端就会暴露。
+  **注意两个前提**：① guest 内核必须是 **PVM guest kernel**（普通 bzImage 不行——
+  guest 要自己重定位到允许的地址窗口并实现 PVCS 事件处理）；
+  ② 宿主需满足 PVM 准入条件（`nokaslr`、关 KPTI 等）。
+  所以"零改动"指的是 **VMM 侧**，不是"整条链都不用动"。
+  project4 的性能对标也多了一个维度：**同一 VMM 在两种后端下的差异**。
+  → [phase12 vmm-integration](../phase12-pvm-practice/vmm-integration.md)
+  （VMM 侧无需改动的证据：官方 Firecracker 发布产物 + SHA256 pin；
+  **注意**该仓只有验证脚本、没有运行记录，见 phase12 corrections W5）
 
 ---
 

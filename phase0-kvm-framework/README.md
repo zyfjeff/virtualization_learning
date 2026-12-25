@@ -195,3 +195,10 @@ VM 生命周期 / vCPU 调度观测 / memslot 管理 / 性能对比。
 
 - **Phase 1（VT-x）**：展开 VMX 实现层（vmx.c）——本章的架构相关层往下
 - **本章进阶**：并发模型（SRCU/mmu_lock）、内存管理深度对比（kvm-framework.md）
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— KVM 的**第三个** vendor
+  后端 `kvm-pvm.ko`（不需要 VT-x）。它把本章的"vendor 抽象"从定性说法变成可核对的数字：
+  `vt_x86_ops` **103** 个函数 op vs `pvm_x86_ops` **82** 个（初始化项 109 vs 85，含数据字段），差的 26 项成簇对应硬件特性
+  （APICv 11 个、VT-d PI 2 个、EPT 3 个、PML 2 个、preemption timer 3 个、其它硬件 5 个）。
+  同时它也暴露了抽象的**不闭合处**：PVM 反过来新增了 2 个 op，并在通用 MMU 里留了钩子。
+  → [phase12 annotations A1](../phase12-pvm-practice/annotations.md)、
+  可跑实验 `phase12/practice/ex2-ops-coverage.sh`

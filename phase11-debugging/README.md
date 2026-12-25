@@ -318,3 +318,21 @@ phase10 性能测量     → 测量纪律与观测成本看 phase10-performance/
 6. **参考**：`annotations.md` → trace events 完整目录 + bpftrace 脚本集
 7. **结构取证**：读 `crash-live.md` → 做 `practice/ex4-crash-live`，用 crash live
    把 phase0-8 的结构体在活内核里逐个指认（生产诊断技能）
+8. **★ 换后端对照**：读 [phase12 PVM](../phase12-pvm-practice/README.md) → 做
+   `phase12/practice/ex3-trace-isa.sh`。**同一个 `kvm:kvm_exit` tracepoint 服务三个后端**，
+   靠 `isa` 字段区分（`KVM_ISA_VMX=1` / `SVM=2` / **`PVM=3`**），
+   `isa=3` 时换用 `PVM_EXIT_REASONS` 符号表：reason 是**异常向量**（14=#PF）
+   或合成原因（SYSCALL=65536、ERETU=196608…，**FAILED_VMENTRY=1025 是例外**）。
+   **版本归属**：`KVM_ISA_PVM=3` **只存在于 PVM 树**（6.12.33 `trace.h:290`）；
+   课程主线 **6.12.93 只有 VMX=1/SVM=2**（`trace.h:286-287`），
+   `kvm_print_exit_reason` 也只有两个分支（`:289-296`）。
+   本章 [`annotations.md`](annotations.md) **§1**（"trace 文本里的 reason 是数字还是符号名"一问）
+   的规则在 PVM 下**部分成立**：格式是 `reason %s`（空格非等号），故 `reason=[0-9]` 仍零命中；
+   但 `PVM_EXIT_REASONS` 未列全 0..31，**未列出的向量**（如 #NP=11）会走
+   `__print_symbolic` 的十六进制回退（6.12.93 `kernel/trace/trace_output.c:119`）渲染成 `0xb`。
+   只读 `exit_reason` 不读 `isa` 会译错。
+   另一个诊断要点：切换 vendor 模块前必须停掉所有活跃 VM
+   （`modprobe -r kvm_intel kvm_pvm kvm`），且要用 `modinfo -n` 校验模块路径，
+   否则"能启动"可能验的是发行版自带模块（同 AGENTS.md #7 类错误）。
+   → [phase12 annotations A7](../phase12-pvm-practice/annotations.md)、
+   [vmm-integration §2/§4.3](../phase12-pvm-practice/vmm-integration.md)

@@ -351,6 +351,16 @@ cat /sys/kernel/debug/tracing/trace_pipe | grep -E "exit|timer"
 
 - **Phase 9（毕业建造）**：用前面所有机制造最小 VMM
 - **本章进阶**：KVM_CLOCK_REALTIME（Firecracker PR #5809）、VMClock/VMGenID
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— **TSC offset/scaling 被放弃**。
+  `pvm_write_tsc_offset()` 把 `tsc_offset` 与 `l1_tsc_offset` 硬写 **0**，
+  `pvm_write_tsc_multiplier()` 是空函数，`get_l2_tsc_*` 都返回 0。
+  PVM 规范直接写明 TSC 直通底层、**不稳定**（受宿主调度与迁移影响），
+  要求 guest "Use KVM clock for guest clocks"。
+  ⇒ 本章的 kvmclock 从"一种优化"变成**唯一可用手段**；
+  而 `kvm_wait_lapic_expire()` 仍被调用，说明 LAPIC timer 的软件提前唤醒逻辑复用。
+  另外 VMX preemption timer 三个 op（`set_hv_timer`/`cancel_hv_timer`/`migrate_timers`）
+  在 PVM 里全部不存在。
+  → [phase12 pvm-vs-vmx §6](../phase12-pvm-practice/pvm-vs-vmx.md)
 
 ---
 

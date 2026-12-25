@@ -1,0 +1,85 @@
+════════════════════════════════════════════════════════════════
+  ex2 kvm_x86_ops 覆盖度：vendor 抽象的边界
+════════════════════════════════════════════════════════════════
+【理论】 annotations A1：抽象边界 ≈ 硬件特性边界。
+【预测】 P1 函数 op 103 vs 82（初始化项 109 vs 85）；P2 差 26=23fn+3data；P3 独有 2；
+        P4 这 2 个在 6.12.93 不存在；P4c 跨树成员集不同（须比集合非计数）；
+        P5 框架 op 全在；P6 缺失≠空实现。
+
+【操作】 在同一棵 PVM 树内提取两个 ops 结构体成员（apples-to-apples）。
+  PVM 树: /root/code/pvm-src-check/pvm-612
+  基线树: /root/code/linux-6.12.93
+
+【对照】
+  PASS P1a vt_x86_ops 初始化项 = 109
+  PASS P1b pvm_x86_ops 初始化项 = 85
+  PASS P1c vt **函数指针 op** = 103（另 6 个数据字段）
+  PASS P1d pvm **函数指针 op** = 82（另 3 个数据字段）
+  PASS P2a 差集 = 26 项
+  PASS P2a' 差集拆分 = 23 函数 op + 3 数据字段（cpu_dirty_log_size required_apicv_inhibits x2apic_icr_is_split )
+  PASS P2b 差集含 sync_pir_to_irr
+  PASS P2b 差集含 pi_update_irte
+  PASS P2b 差集含 cpu_dirty_log_size
+  PASS P2b 差集含 update_cpu_dirty_logging
+  PASS P2b 差集含 set_hv_timer
+  PASS P2b 差集含 cancel_hv_timer
+  PASS P3a PVM 独有 = 2
+  PASS P3b PVM 独有含 disallowed_va
+  PASS P3b PVM 独有含 vcpu_gpc_refresh
+  PASS P5 框架层 op 存在：vcpu_run
+  PASS P5 框架层 op 存在：handle_exit
+  PASS P5 框架层 op 存在：inject_irq
+  PASS P5 框架层 op 存在：set_msr
+  PASS P5 框架层 op 存在：get_segment
+
+【对照 P4】 这 2 个 PVM 独有 op 是否为 PVM 新增（而非版本差异）
+  PASS P4 disallowed_va 在 6.12.93 kvm_host.h 中不存在 ⇒ 确认 PVM 新增
+  PASS P4 vcpu_gpc_refresh 在 6.12.93 kvm_host.h 中不存在 ⇒ 确认 PVM 新增
+      6.12.93 vt 初始化项 = 109（函数 op 102）；PVM 树 = 109（函数 op 103）
+  PASS P4c 两树成员集**不同**（计数巧合相同）⇒ 跨树须按成员名比，不能按计数/行号
+        仅 6.12.93 有: HOST_OWNED_DEBUGCTL 
+        仅 PVM 树有: set_dr6 
+  PASS P4d 差异含 set_dr6（PVM 树新增，6.12.93 的 kvm_x86_ops 无此成员）
+  PASS P4e 函数 op 集合已正确排除 HOST_OWNED_DEBUGCTL（const u64，不是 op）
+
+【对照 P6】 "未实现(NULL)" 与 "实现了但空函数" 是两个不同集合
+  PASS P6a refresh_apicv_exec_ctrl **存在**于 pvm_x86_ops（不在差集里）
+  PASS P6b 其函数体为空 ⇒ 空实现是安全的（enable_apicv=0 保证无人依赖）
+  PASS P6c sync_pir_to_irr 未实现(NULL) ⇒ 通用层走存在性判断，语义诚实
+
+【附】 完整差集（26 个，按 phase 归类见 annotations A1/Q1.2）：
+    apicv_pre_state_restore
+    cancel_hv_timer
+    cpu_dirty_log_size
+    dy_apicv_has_pending_interrupt
+    emergency_disable_virtualization_cpu
+    get_mt_mask
+    get_untagged_addr
+    hwapic_irr_update
+    hwapic_isr_update
+    load_eoi_exitmap
+    migrate_timers
+    pi_start_assignment
+    pi_update_irte
+    required_apicv_inhibits
+    set_apic_access_page_addr
+    set_hv_timer
+    set_identity_map_addr
+    set_tss_addr
+    set_virtual_apic_mode
+    sync_pir_to_irr
+    update_cpu_dirty_logging
+    update_cr8_intercept
+    update_emulated_instruction
+    vcpu_precreate
+    vm_destroy
+    x2apic_icr_is_split
+════════════════════════════════════════════════════════════════
+【结论与反馈】 PASS=28 FAIL=0 INCONCLUSIVE=0
+  · 确认：vendor 抽象的边界可以用数字划出来，且缺失成簇对应硬件特性。
+  · 确认：抽象不是完美闭合的——PVM 反过来往通用接口加了 2 个 op。
+  · 引出下一个问题：既然 ops 层面只差 26 个，为什么通用 MMU 代码也要改？
+    → annotations A1/Q1.5（mmu.c 里 10 处 PVM 钩子）。
+  · 回 phase0：用这个差集重写你对"vendor 抽象"的理解。
+  · 下一实验：ex3-trace-isa.sh（同一个 tracepoint 怎么区分三个后端）。
+════════════════════════════════════════════════════════════════

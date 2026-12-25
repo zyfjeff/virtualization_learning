@@ -101,3 +101,11 @@ sudo ./bench-observer-cost.sh --arms O0,O2,O3,O0e --sample-s 20
 
 - **Phase 11（调试诊断）**：性能瓶颈定位的场景化方法（工具用法 + 排查树）
 - **本章进阶**：补齐 E1–E5 实测，填扰动预算表（measurement.md §4）
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— 两件事与本章直接相关：
+  ① **参数口径**：`tdp_mmu`（经 `kvm_configure_mmu(false,…)`）、`enable_apicv`、`enable_pmu`
+  在 PVM 下是 **vendor 模块初始化时强制改写**的，不是模块参数能调的。
+  读 `parameters.md` 的"存在吗 / 运行时可改吗"时要区分这一层。
+  ② **数据缺口**：PVM 相关性能结论目前**全部属"本仓空白"**（已登记进 `index.md` §5），
+  没有实测不得进 A/B 级；机制上可预期的开销（影子页表同步、每次中断注入 exit、
+  缺 EPT 大页与 PML）只能算 **C 级推算**。
+  → 缺口清单见 [phase12 corrections W4](../phase12-pvm-practice/corrections.md)

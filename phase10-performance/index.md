@@ -157,6 +157,7 @@ phase10 重写后识别出的真实缺口，逐条对应一个待跑实验：
 | **脏页日志 / 热迁移开销** | 只有机制文档，从无 A/B 数据 | 同上（E2） |
 | **vCPU 迁移的代价** | `../phase5-interrupts/practice/ex6-vcpu-migration.sh` 只观测未落结论 | `practice/bench-migrate.md`（E3） |
 | **主时钟启停的实际触发条件** | 旧文档写的是 CPUID invariant 位，与源码判据不符（[annotations.md](annotations.md) §3） | `practice/bench-clock-master.md`（E4） |
+| **PVM 后端的全部性能结论** | 无 `kvm-pvm.ko` 运行环境（宿主 KPTI/KASLR 未满足准入），零实测；影子页表同步、每次中断注入 exit、缺 EPT 大页与 PML 的代价都只有机制推算 | 待建环境，见 [`../phase12-pvm-practice/corrections.md`](../phase12-pvm-practice/corrections.md) W4/W7 |
 | **各观测手段自身的扰动量** | `measurement.md` §4(b) 的扰动预算表**整张待填** | `practice/bench-observer-cost.md`（E5） |
 
 ---

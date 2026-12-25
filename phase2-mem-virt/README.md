@@ -217,6 +217,10 @@ SPTE 位定义、make_spte、原子更新的逐行精读见 [annotations.md](ann
 深度自测（答不出 = 没学会）：
 
 - [ ] **反事实**：如果用影子页表代替 EPT，guest 每次改页表会发生什么？开销差在哪？
+      → 这题有**真实实现**可对照：[phase12 PVM](../phase12-pvm-practice/pvm-vs-vmx.md) §3
+      （guest 改 CR3 走 hypercall `PVM_HC_LOAD_PGTBL`，TLB 失效落到 INVPCID；
+      其中 `flush_tlb_current` 要刷 u/s **两个** PCID，而 `flush_tlb_gva` 是**每个 root 一个**）。
+      答完再去看它为什么必须维护两套 root。
 - [ ] **不可简化**：MMIO 为什么故意设"无效"SPTE 组合，而不是单独建一张 MMIO 表？
 - [ ] **推导**：从"guest 页表自治 + 按需 trap"推出"EPT 缺页才 VM-Exit，改 PT 不 exit"。
 
@@ -226,3 +230,12 @@ SPTE 位定义、make_spte、原子更新的逐行精读见 [annotations.md](ann
 
 - **Phase 3（IOMMU）**：设备侧的"EPT"——DMA 地址翻译，类比本章
 - **本章进阶**：TDP MMU 并发、MMIO/IPAT 内存类型
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— **影子页表的真实实现**。
+  本章设计空间里的"影子页表（软件）"路线在 PVM 里被完整走了一遍：
+  `kvm_configure_mmu(false, 0, 0, 0)` 直接关掉 TDP（`tdp_enabled=false` ⇒ `tdp_mmu_enabled=false`），
+  本章的 EPT violation / TDP MMU 路径**全部不执行**。而且它比教科书版多两件事：
+  ① **一个 guest CR3 对应两套影子 root**（supervisor/user），因为 guest 在 CPL=3、
+  页级特权只有一个 U/S 位可用；② 用 **PCID 当 VPID**：`(asid<<3) | (guest_pcid & 0x7)`，
+  bit11 由 hypervisor 按模式**强制置位**（非 smod 时置 1），不是从 guest PCID 取来的。
+  连带代价：SMAP 无法支持、SMEP 改用 NX 模拟、脏页跟踪没有 PML 只能软件标记。
+  → [phase12 pvm-vs-vmx §3–4](../phase12-pvm-practice/pvm-vs-vmx.md)、annotations A5

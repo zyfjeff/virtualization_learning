@@ -95,7 +95,7 @@ sudo bpftrace trace-vfio-dma.bpf        # 设备直通
 ★ 表里的**数字只在 BPF 侧成立**（`args->exit_reason` 是 VMCS 原始值）。ftrace 的 trace
 文本打的是**符号名** —— `reason MSR_WRITE`，不是 `reason=32`，按 `reason=[0-9]` 去 grep
 永远抓不到东西；6.12.93 也没有 `exit_reason_full` 这个字段。字段与译名链路的单一来源：
-`../../phase11-debugging/annotations.md` §1.1。本目录 `run-trace-vmexit.sh` 的汇总管线与
+`../../phase11-debugging/annotations.md` §1。本目录 `run-trace-vmexit.sh` 的汇总管线与
 名字映射表已按这条事实重写（登记在 `../../phase10-performance/corrections.md` D11）。
 
 **使用**:

@@ -212,6 +212,19 @@ GPA→HVA 也走 vhost 自己的 `vhost_iotlb`（`vhost.c:1965`/`:2000`，查表
 
 - **Phase 7（VFIO 直通）**：另一条设备虚拟化路线——真实设备直接给 guest，对比 virtio 半虚拟化
 - **本章进阶**：vhost-user 新特性（factcheck-v2）、DPDK/SPDK 后端
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— 本章的**接口与协议**不受后端影响。
+  PVM 换掉了 CPU/内存/中断的硬件基础，但 virtqueue 协议、ioeventfd/irqfd 语义、
+  `/dev/kvm` ABI 都不变；`pvm-context` 用**官方发布**的 Firecracker 二进制做验证
+  （下载 URL 指向 upstream releases，并有 SHA256 pin），**VMM 侧无需打补丁**。
+  **三点必须说清，别夸大**：
+  ① **不是"一行不改"**——通用 `kvm.ko` 本身要重新编译（`pvm-build` 的
+  `PVM_REQUIRED_MODULES="kvm.ko kvm-pvm.ko"`），且 PVM 确实改了通用 KVM 代码
+  （见 phase12 corrections §12.7）；
+  ② **设备层并非完全不受影响**——中断投递就在设备路径上，PVM 无 Posted Interrupts，
+  每次注入都要 exit，代价变了；不变的是**协议与接口**，不是**开销**；
+  ③ Firecracker 的 virtio 设备在进程内实现、**不走 vhost**，所以它不能作为"vhost 照用"的证据；
+  而"验证通过"目前**只有脚本、没有运行记录**（phase12 corrections W5）。
+  → [phase12 vmm-integration §4.1/§6](../phase12-pvm-practice/vmm-integration.md)
 
 ---
 

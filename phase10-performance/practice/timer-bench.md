@@ -109,7 +109,7 @@ cat $TRACEFS/trace | grep kvm_exit | awk '{print $NF}' | \
 ```
 
 （`kvm_exit` 是 6.12.93 的标准 tracepoint，见
-`../../phase11-debugging/annotations.md` §1.1。）
+`../../phase11-debugging/annotations.md` §1。）
 
 ## 实验 5：TSC 多 CPU 同步稳定性
 

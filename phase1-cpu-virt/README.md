@@ -223,3 +223,12 @@ VM-Exit 留在内核（快速路径），只把需要设备模拟的 exit 回 QE
 
 - **Phase 2（内存虚拟化）**：EPT——VT-x 解决 CPU，EPT 解决内存地址翻译
 - **本章进阶**：嵌套虚拟化（vmcs02/VMCS Shadow）、vCPU 唤醒竞态（cpu-virtualization.md）
+- **★ 实战对照组**：[phase12 PVM](../phase12-pvm-practice/README.md) —— 没有 VMCS 的 CPU 虚拟化。
+  **按本章自己的定义，PVM 属于"半虚拟化"那一支**（改 guest 内核 + 用 hypercall），
+  不是本章四条路线之外的新路线；它的特别之处在于**连硬件辅助那一支都不要**：
+  guest 内核跑在**硬件 CPL=3**，状态存在 `tss_extra` + 宿主 sp0 栈上的 `pt_regs`（不是 VMCS），
+  退出原因是**异常向量**而非 VMCS 编号。两个直接相关的对照点：
+  ① `patch_hypercall` 在 PVM 下填的是 `ud2; int3` 而非 `vmcall`（因为用 SYSCALL 做 hypercall）；
+  ② `cpuid_intercept` 默认 **0**，guest 裸 CPUID 不被拦截，所以才有
+  `PVM_SYNTHETIC_CPUID`（`invlpg <魔数>; cpuid`）这条合成指令。
+  → [phase12 pvm-vs-vmx §7](../phase12-pvm-practice/pvm-vs-vmx.md)、annotations A3/A7
