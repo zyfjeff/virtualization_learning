@@ -334,6 +334,28 @@ PVM 的特别之处是**连硬件辅助那一支都不要**，而不是跳出了
 **① 它有没有可能 FAIL？② 它证明的命题和打印的断言是同一个吗？
 ③ 证据来自哪个版本/哪棵树？** 三问答不上来，就是假 PASS 的温床。
 
+### 12.21 文件计数不能用工作树 `grep`——sparse checkout 会让它漂移
+
+**独家复盘**：本章 A1/Q1.5 初稿写"整个 `arch/x86/` 下 25 个文件"，
+用的是工作树 `grep -rl "pvm\|PVM" arch/x86/ --include=*.c …`。
+后来为读 `mm.rst` 而扩大 sparse-checkout（补入 `arch/x86/kernel`、`boot/compressed`、
+`Documentation/arch`），**同一条命令变成 36**。
+
+**根因**：blobless + sparse 克隆的工作树**只含部分文件**，
+工作树 grep 的分母随检出范围变化 ⇒ 计数不是项目的属性，而是**你检出了多少**的属性。
+
+**正确方法**：`git grep -l -w PVM HEAD` —— 查的是 **commit 的 blob**，与检出无关。
+本项目实测：全树 **30** 个文件，剔除 7 个无关 "PVM" 缩写噪声
+（orangefs、`drm_edid.c`、ath/wcn36xx、loongarch、s390）后 **23** 个真正相关。
+
+**并且要注明匹配模式**：`-w PVM` 只匹配大写整词，**不含** `pvm_detected`、
+`pvm_para.h` 这类小写标识符；换成 `pvm\|PVM` 会得到更大的集合。
+A1/Q1.5 表里的"9 个文件"是 `arch/x86/kvm/ + virt/kvm/` 范围、`pvm\|PVM` 模式——
+这些目录已完整检出，故该计数稳定。
+
+**教训**：报"命中 N 个文件"时必须同时给出**范围 + 匹配模式 + 查提交还是查工作树**，
+否则数字不可复现。这与 §12.10 的"计数 vs 集合"是同一类错误的不同面。
+
 ---
 
 ## 二、待核实 / 待审计登记
@@ -348,7 +370,7 @@ PVM 的特别之处是**连硬件辅助那一支都不要**，而不是跳出了
 | **W6** | guest 侧实现尚未精读 | 本章聚焦宿主侧（`arch/x86/kvm/pvm/`）。guest 侧 `arch/x86/kernel/pvm.c`、`arch/x86/entry/entry_64_pvm.S`、`entry_64_switcher.S` 只做了存在性与引用核对 | 后续补一条 guest 侧问题链（PVCS 消费、ERETU 发起、合成 CPUID 使用） |
 | **W7** | "PVM 可在课程 VM 内跑"未验证 | 机制上成立（不需要 VMX，且 `pvm.c:3045-3056` 有为 L1 场景做的 PKU/xcr0 优化注释），但**未实搭** | 需在 VM 内编译 6.12.33 PVM 内核 + `nokaslr nopti` 启动。注意与课程 6.12.93 基线不同 |
 | **W8** | 本地 Firecracker 检出与本章 pin 不同版本 | `/root/code/firecracker` 实为 `v1.16.0-dev-814-ge786ba84f`；`pvm-context` pin 的是 **v1.17.0** 官方 release | 若要核查 Firecracker 侧行为，注意版本差；**不要**把本地检出的行为当作 v1.17.0 的行为 |
-| **W9** | 5 级分页下 PVM 窗口起点 ≠ 上游 `KASAN_SHADOW_START` | 已实算：4 级两者都是 `0xffffec0000000000`（相等）；5 级上游为 `0xffdffc0000000000`，PVM 常量为 `0xffdf000000000000`（**不相等**）。依据：`kasan.h:7,15-17` + `page_64_types.h:57` + `Kconfig:395` 默认 offset | 查 PVM 5 级窗口的选取理由（是否另有对齐/预留考虑）。**本章已避免笼统写"等于 KASAN shadow 起点"** |
+| **W9** | 5 级分页下 PVM 窗口 ≠ 上游 KASAN shadow 区 | **4 级已完全查清**：PVM 窗口 == `[KASAN_SHADOW_START, KASAN_SHADOW_END]` = `[0xffffec0000000000, 0xfffffc0000000000]`，两端点吻合，且有在树文档背书（`mm.rst:160-161`）。**5 级仍待核实**：上游 START=`0xffdffc0000000000`、END=`0xfffffc0000000000`，而 PVM 取 `0xffdf000000000000`..`0xffff000000000000`，不重合。依据 `kasan.h:7,15-24` + `page_64_types.h:57` + `Kconfig:395` | 查 PVM 5 级窗口的选取理由（是否另有对齐/预留考虑）。**已避免笼统写"等于 KASAN shadow 起点"** |
 | **W10** | CPL→分页 supervisor/user 的规范原文缺本地出处 | 该规则在 SDM **Vol.3A §4.6**；本地 `spec/intel-vmx.pdf` 只有 U/S→地址分类的表述，无 CPL→访问权限规则 | 补 Vol.3A 后给 §12.13 与 README 设计空间表补规范章节号。当前该处已显式标注待核实 |
 | **W11** | `pvm-context` README 与 release 实现的措辞差异 | README 说 release "read fixed source pins"，实际 `release.yml:38` / `pvm-release.py:141-146` 是**解析并冻结分支 tip** | 已在 `vmm-integration.md` §5 说清两者机制差异；若要引用"固定 pin"须注明是"冻结后不再变" |
 

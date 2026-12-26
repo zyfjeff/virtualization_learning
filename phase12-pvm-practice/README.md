@@ -272,7 +272,7 @@ PVM 的关键取舍：**放弃硬件 U/S 语义，用两套影子页表把它重
 
 ## ⚠️ 陷阱与勘误
 
-本章 top 6（证据与完整登记见 [`corrections.md`](corrections.md)，共 20 条概念陷阱 + 11 项待核实）：
+本章 top 6（证据与完整登记见 [`corrections.md`](corrections.md)，共 21 条概念陷阱 + 11 项待核实）：
 
 1. **`pvm-context` 里没有 PVM 内核源码**。它是**打包/验证工程**（77 个文件，全是脚本/配置/CI）。
    要核查 PVM 实现必须另取 `virt-pvm/linux`。把两者当同一份材料会得出无源之证。

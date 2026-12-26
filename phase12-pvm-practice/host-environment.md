@@ -29,6 +29,20 @@
 > **第 1 项不满足**（`/proc/cmdline` 无 `nokaslr`）。
 > ⇒ **本机当前无法加载 PVM**，且这不是配置疏忽，是设计约束。
 
+**对称的一点：guest 侧的 KASLR 也被关掉。** 宿主侧要求 `nokaslr`（本节第 1 项），
+guest 侧则由解压器**主动跳过内核重定位**：
+
+```c
+/* 来源: arch/x86/boot/compressed/kaslr.c:844（PVM 树 6.12.33） */
+	if (IS_ENABLED(CONFIG_PVM_GUEST) && pvm_detected) {
+		warn("Skip relocation for PVM guest.");
+		return;
+	}
+```
+
+上方注释说明理由：重定位需要**先探测允许的地址范围**，而那要等进入内核后才做得到，
+所以这一步只能跳过。→ 与 §2 的推导同源：**地址窗口先于随机化成立**。
+
 ---
 
 ## 2. 推导：为什么必须给 guest 划一段"宿主不用"的地址窗口
@@ -85,23 +99,29 @@
 | 4 级（LA48） | `0xffffec0000000000` .. `0xfffffc0000000000` | `0x100000000000` = **16 TiB** | 相等 |
 | 5 级（LA57） | `0xffdf000000000000` .. `0xffff000000000000` | `0x20000000000000` = **8192 TiB** | 相等 |
 
-> **这是自洽性检查，不是独立推导**：`PVM_KASAN_*_SHADOW_START` 是 PVM 自己写的常量
-> （`host_mmu.c:26-27`），所以"窗口 == 该常量"只验证了 PVM 内部一致。
->
-> **与上游真正的 KASAN 宏对比**（已实算，结论**分层级不同**）：
-> 上游 `KASAN_SHADOW_START = KASAN_SHADOW_OFFSET + ((-1UL << __VIRTUAL_MASK_SHIFT) >> 3)`
-> （6.12.93 `arch/x86/include/asm/kasan.h:15-17`，`KASAN_SHADOW_SCALE_SHIFT=3` @ `:7`；
+**4 级下结论可以更强：窗口就是整个 KASAN shadow 区，两个端点都吻合。**
+按上游宏实算（依据见下方 §3.1）：
+
+| 层级 | 上游 `KASAN_SHADOW_START` | 上游 `KASAN_SHADOW_END` | PVM 窗口 | 关系 |
+|---|---|---|---|---|
+| 4 级 | `0xffffec0000000000` | `0xfffffc0000000000` | 同左 | **完全重合** |
+| 5 级 | `0xffdffc0000000000` | `0xfffffc0000000000` | `0xffdf000000000000`..`0xffff000000000000` | 不重合 |
+
+> **上面第一张表是自洽性检查**：`PVM_KASAN_*_SHADOW_START` 是 PVM 自己写的常量
+> （`host_mmu.c:26-27`），"窗口 == 该常量"只验证 PVM 内部一致。
+> **第二张表才是与上游宏的独立对照**，实算依据：
+> `KASAN_SHADOW_START = KASAN_SHADOW_OFFSET + ((-1UL << __VIRTUAL_MASK_SHIFT) >> 3)`、
+> `KASAN_SHADOW_END = START + (1ULL << (__VIRTUAL_MASK_SHIFT - 3))`
+> （6.12.93 `arch/x86/include/asm/kasan.h:15-24`，`KASAN_SHADOW_SCALE_SHIFT=3` @ `:7`；
 > `__VIRTUAL_MASK_SHIFT = pgtable_l5_enabled() ? 56 : 47` @ `page_64_types.h:57`；
-> `CONFIG_KASAN_SHADOW_OFFSET` 默认 `0xdffffc0000000000` @ `arch/x86/Kconfig:395`）：
+> `CONFIG_KASAN_SHADOW_OFFSET` 默认 `0xdffffc0000000000` @ `arch/x86/Kconfig:395`）。
 >
-> | 层级 | 上游 `KASAN_SHADOW_START` | PVM 常量 | 是否相等 |
-> |---|---|---|---|
-> | 4 级 | `0xffffec0000000000` | `0xffffec0000000000` | **相等** |
-> | 5 级 | `0xffdffc0000000000` | `0xffdf000000000000` | **不相等** |
+> 注意 `(-1UL << 47)` 就是 `0xffff800000000000`（内核地址空间起点），
+> 所以 `KASAN_SHADOW_START` **等于** `shadow(内核地址空间起点)`——
+> 这两种说法是同一个数，不是两个不同的量。
 >
-> 即 4 级下 PVM 的窗口起点确实就是上游 KASAN shadow 起点；5 级下不是。
-> 5 级为何取这个值，本章**未核实**（登记 `corrections.md` W9），
-> **不要**笼统写成"等于 KASAN shadow 起点"。
+> 5 级下 PVM 为何取 `0xffdf000000000000`（而非上游 START），本章**未核实**
+> （登记 `corrections.md` W9）。**不要**笼统写成"等于 KASAN shadow 起点"。
 
 对应的 PGD/PML5 索引（`host_mmu.c:73-82`，`__PT_INDEX(addr, 4/5, 9)`）：
 
@@ -113,7 +133,24 @@
 | `pml5_index_end` | 511（`0x1ff`） |
 | 未开 LA57 时 | `pml5_index_start = pml5_index_end = 0x1ff`（`:80-81`） |
 
-### 3.1 为什么借 KASAN 的洞？源码自己解释了
+### 3.1 为什么借 KASAN 的洞？在树文档已权威说明
+
+**最强证据不是注释，而是 PVM 分支改过的架构文档**
+（`Documentation/arch/x86/x86_64/mm.rst:160-161`，PVM 树 6.12.33）：
+
+> Note that if the PVM hypervisor is enabled, the KASAN shadow area is used by
+> the PVM hypervisor, so be very careful when changing anything here.
+
+同一段落上方 `:156-158` 还独立佐证了 KASAN↔KASLR 的关系：
+
+> Be very careful vs. KASLR when changing anything here. The KASLR address
+> range must not overlap with anything except the KASAN shadow area, which is
+> correct as KASAN disables KASLR.
+
+→ **"KASAN shadow 区被 PVM 占用"是写进架构文档的约定**，不是实现细节；
+这也解释了为什么 4 级下窗口与整个 shadow 区完全重合（§3 第二张表）。
+
+PVM 自己的代码注释与之一致：
 
 ```c
 /* 来源: arch/x86/kvm/pvm/host_mmu.c:62 */

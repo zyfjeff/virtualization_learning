@@ -133,7 +133,7 @@ kvm-study/
 │   ├── annotations.md           ← 7 条问题链（准入门/ops/进出guest/直切/MMU/事件/trace）
 │   ├── host-environment.md      ← ★ 宿主准入条件 + 从地址窗口推导 nokaslr
 │   ├── vmm-integration.md       ← ★ OOT 打包/版本矩阵/Firecracker·Kata·CubeSandbox 验证
-│   ├── corrections.md           ← 20 条概念陷阱 + 11 项待核实登记
+│   ├── corrections.md           ← 21 条概念陷阱 + 11 项待核实登记
 │   └── practice/                ← 4 个只读取证实验（本机可直接跑）
 ├── examples/                    ← 可运行示例代码 (★ 重点!)
 │   ├── README.md                ← 示例索引（配合 phase / 构建运行 / 安全提示）

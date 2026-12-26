@@ -131,11 +131,33 @@
 | `arch/x86/kvm/mmu/paging_tmpl.h` | 1 | `:677` 调 `validate_pvm_indirect_access()` |
 | `arch/x86/kvm/vmx/vmx.c` / `svm/svm.c` | 3 / 3 | 拒绝 PVM 专属 MSR 区间（`vmx.c:7068`、`svm.c:4417`） |
 
-**范围之外还有更多**：整个 `arch/x86/` 下（`pvm/` 目录之外）命中 **25 个文件**，
-包括 `arch/x86/Kconfig`（`config PVM_GUEST`）、`entry/entry_64.S`、
-`entry/entry_64_switcher.S`、`entry/entry_64_pvm.S`、`entry/calling.h`、
-`asm/switcher.h`、`asm/kvm_host.h`、`asm/kvm-x86-ops.h`、`asm/idtentry.h`、
-`asm/disabled-features.h`、`uapi/asm/pvm_para.h` 等。
+**范围之外还有更多——但计数必须用"查提交"而不是"查工作树"**：
+
+```bash
+# 稳定方法：git grep 查的是 commit 的 blob，与 sparse-checkout 检出多少无关
+git grep -l -w PVM HEAD | wc -l          # → 30 个文件（全树）
+```
+
+30 个里有 7 个是**无关的 "PVM" 缩写噪声**（orangefs 文档、`drm_edid.c`、
+ath/wcn36xx 无线驱动、loongarch、s390 文档），剔除后 **23 个真正与 PVM 相关**。
+
+> **⚠️ 这里有个真实踩过的坑**：本章初稿写"整个 `arch/x86/` 下 25 个文件"，
+> 用的是**工作树** `grep -rl`。后来扩大 sparse-checkout（补入 `arch/x86/kernel`、
+> `boot/compressed`）后，同一条命令变成 **36**——**计数随检出范围漂移**。
+> 所以文件数一律用 `git grep … HEAD`，并注明匹配模式（`-w PVM` 只匹配大写整词，
+> 不含 `pvm_detected` 这类小写标识符）。→ `corrections.md` §12.21。
+
+上表之外、值得单独点名的**guest 侧与文档侧**改动：
+
+| 文件 | 内容 |
+|---|---|
+| `arch/x86/boot/compressed/kaslr.c:844-847` | `CONFIG_PVM_GUEST && pvm_detected` 时 **跳过 guest 内核重定位**（"Skip relocation for PVM guest."） |
+| `arch/x86/boot/compressed/pgtable_64.c` | 解压期需检测 PVM hypervisor |
+| `arch/x86/kernel/process_64.c` | guest 侧进程/线程路径适配 |
+| `arch/x86/Kconfig` | `config PVM_GUEST` |
+| `Documentation/arch/x86/x86_64/mm.rst:160-161` | **在树权威说明**：KASAN shadow 区被 PVM hypervisor 占用（见 `host-environment.md` §3.1） |
+| `entry/entry_64*.S`、`entry/calling.h`、`asm/switcher.h`、`asm/kvm-x86-ops.h`、`uapi/asm/pvm_para.h` | switcher 与 ABI |
+
 所以说"9 个文件"时**必须带上范围限定**，否则严重低估改动面。
 
 **而且字面 grep 会漏钩子**：新增的 2 个 op 在通用侧的调用点不含字符串 "pvm"——

@@ -55,7 +55,8 @@ if [[ ! -r $VT_F || ! -r $PV_F ]]; then
     echo "  git clone --depth 1 --filter=blob:none --sparse -b pvm-612 \\"
     echo "      https://github.com/virt-pvm/linux <dir>"
     echo "  cd <dir> && git sparse-checkout set arch/x86/kvm arch/x86/include/asm \\"
-    echo "      arch/x86/include/uapi/asm Documentation/virt"
+    echo "      arch/x86/include/uapi/asm Documentation/virt \\"
+    echo "      Documentation/arch/x86/x86_64 arch/x86/boot/compressed arch/x86/kernel"
     exit 2
 fi
 

@@ -35,10 +35,12 @@
   PASS L4_START == PVM_KASAN_L4_SHADOW_START (0xffffec0000000000)
   PASS L5_START == PVM_KASAN_L5_SHADOW_START (0xffdf000000000000)
 
-【对照 2b】 与上游 KASAN_SHADOW_START 对比（结论分层级不同）
-  上游 KASAN_SHADOW_START: 4 级=0xffffec0000000000  5 级=0xffdffc0000000000
-  PASS 4 级：PVM 窗口起点 == 上游 KASAN_SHADOW_START
-  PASS 5 级：PVM(0xffdf000000000000) != 上游(0xffdffc0000000000) ⇒ 确认**不相等**（corrections W9 待核实其理由）
+【对照 2b】 与上游 KASAN shadow **整段区间**对比（结论分层级不同）
+  上游（offset 取自 6.12.93 arch/x86/Kconfig）:
+    4 级 START=0xffffec0000000000  END=0xfffffc0000000000
+    5 级 START=0xffdffc0000000000  END=0xfffffc0000000000
+  PASS 4 级：PVM 窗口 == 整个上游 KASAN shadow 区（**两个端点都吻合**）
+  PASS 5 级：PVM[0xffdf000000000000,0xffff000000000000) != 上游[0xffdffc0000000000,0xfffffc0000000000) ⇒ 确认不重合（W9 待核实理由）
   PASS pml4_index_start/end == 472/504（host-environment.md §3 表）
 
 【对照 3】 P5：本机当前能否加载 kvm-pvm.ko

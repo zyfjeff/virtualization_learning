@@ -27,7 +27,8 @@ git clone --depth 1 --filter=blob:none --sparse -b pvm-612 \
     https://github.com/virt-pvm/linux pvm-612
 cd pvm-612
 git sparse-checkout set arch/x86/kvm arch/x86/include/asm \
-    arch/x86/include/uapi/asm Documentation/virt
+    arch/x86/include/uapi/asm Documentation/virt \
+    Documentation/arch/x86/x86_64 arch/x86/boot/compressed arch/x86/kernel
 # 核对本章基线 commit
 git rev-parse HEAD    # 期望 32a6eea92b84e9a00edf3c2d6cc95c950804a93a
 ```
@@ -42,7 +43,7 @@ git rev-parse HEAD    # 期望 32a6eea92b84e9a00edf3c2d6cc95c950804a93a
 
 | 实验 | 验证的理论 | 预测（先押注） | 对照判据 | 需要 root |
 |---|---|---|---|---|
-| [`ex1-host-admission.sh`](ex1-host-admission.sh) | `annotations.md` A2 + `host-environment.md` §1/§3 | FSGSBASE/RDTSCP/CX16 过门；**KPTI 与 KASLR 两门拦住**；窗口起点 == PVM 声明的 KASAN 常量；4 级 == 上游 `KASAN_SHADOW_START`、5 级不等 | 逐门 PASS/FAIL + 算术自动判定 + P5 总判定 | 否（读 `/boot/config-*` 时可能要） |
+| [`ex1-host-admission.sh`](ex1-host-admission.sh) | `annotations.md` A2 + `host-environment.md` §1/§3 | FSGSBASE/RDTSCP/CX16 过门；**KPTI 与 KASLR 两门拦住**；窗口起点 == PVM 声明的 KASAN 常量；4 级窗口 == 上游整个 shadow 区（两端点）、5 级不重合 | 逐门 PASS/FAIL + 算术自动判定 + P5 总判定 | 否（读 `/boot/config-*` 时可能要） |
 | [`ex2-ops-coverage.sh`](ex2-ops-coverage.sh) | `annotations.md` A1 | 函数 op 103 vs 82（初始化项 109 vs 85）、差 26 项=23 op+3 数据字段、PVM 独有 2；跨树成员集**不同** | 集合运算自动判定（28 项，含变异测试验证可证伪） | 否 |
 | [`ex3-trace-isa.sh`](ex3-trace-isa.sh) | `annotations.md` A7 + AGENTS.md 性能硬约束 #3 | isa=1/2/3；ERETU=196608；**FAILED_VMENTRY=1025 是例外**；文本打符号名 | 常量+算术+本机 tracefs `format` | 读 tracefs 时需要 |
 | [`ex4-packaging-factcheck.sh`](ex4-packaging-factcheck.sh) | `vmm-integration.md` §1–4 + `host-environment.md` §6 | 本仓 0 个 `.patch`；同名 base 不同 commit；`nokaslr` 双向对上；`nopti` 缺失 | 交叉引用逐条判定 | 否 |
@@ -79,7 +80,7 @@ done
 
 | 实验 | PASS | FAIL | INCONCLUSIVE | 说明 |
 |---|---|---|---|---|
-| ex1 | 11 | 2 | 0 | 2 个 FAIL = KPTI 门 + KASLR 门，**与预测一致**；含上游 KASAN 对比（4 级相等/5 级不等） |
+| ex1 | 11 | 2 | 0 | 2 个 FAIL = KPTI 门 + KASLR 门，**与预测一致**；含上游 KASAN **整段区间**对比（4 级完全重合 / 5 级不重合） |
 | ex2 | 28 | 0 | 0 | 函数 op 103/82、差集 26=23+3、跨树差异 set_dr6 全部核对通过 |
 | ex3 | 20 | 0 | 0 | 6.12.93 **源码**无 `exit_reason_full`/无 `PVM=3`；**运行内核** tracefs 另有 `isa`（两组证据分开） |
 | ex4 | 14 | 0 | 1 | INCONCLUSIVE = 工程配置未写 `nopti`；另已识别 Firecracker 判据可放行 `kvm_amd` |

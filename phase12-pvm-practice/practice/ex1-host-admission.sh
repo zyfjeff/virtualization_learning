@@ -27,6 +27,7 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC
 divider() { echo "════════════════════════════════════════════════════════════════"; }
 
 PVM_SRC=${PVM_SRC:-/root/code/pvm-src-check/pvm-612}
+BASE_SRC=${BASE_SRC:-/root/code/linux-6.12.93}
 
 divider
 echo -e "${GREEN}  ex1 PVM 宿主准入门 + 地址窗口复算${NC}"
@@ -173,18 +174,42 @@ echo -e "  ${YELLOW}注意${NC} 这是**自洽性**检查（常量出自 host_mm
 
 # 与**上游真正的** KASAN 宏对比（6.12.93 kasan.h:15-17 + page_64_types.h:57 + Kconfig:395）
 echo
-echo -e "${CYAN}【对照 2b】${NC} 与上游 KASAN_SHADOW_START 对比（结论分层级不同）"
-read -r UP4 UP5 < <(python3 -c "
-OFF=0xdffffc0000000000
-f=lambda b: hex(OFF + (((-1 << b) & ((1<<64)-1)) >> 3))
-print(f(47), f(56))")
-echo "  上游 KASAN_SHADOW_START: 4 级=$UP4  5 级=$UP5"
-[[ $L4S == "$UP4" ]] && ok "4 级：PVM 窗口起点 == 上游 KASAN_SHADOW_START" \
-                     || bad "4 级：PVM($L4S) != 上游($UP4) → host-environment §3 需修正"
-if [[ $L5S == "$UP5" ]]; then
-    bad "5 级：竟相等（$L5S）⇒ host-environment §3 的\"不相等\"结论需修正"
+echo -e "${CYAN}【对照 2b】${NC} 与上游 KASAN shadow **整段区间**对比（结论分层级不同）"
+BKCFG=$BASE_SRC/arch/x86/Kconfig
+if [[ ! -r $BKCFG ]]; then
+    inc "对照 2b：无法读 $BKCFG 取 CONFIG_KASAN_SHADOW_OFFSET 默认值（设 BASE_SRC=<path>）"
 else
-    ok "5 级：PVM($L5S) != 上游($UP5) ⇒ 确认**不相等**（corrections W9 待核实其理由）"
+  # offset 也从源码解析，不硬编码（否则又是一处假 PASS）
+  read -r UP4 UP4E UP5 UP5E < <(python3 - "$BKCFG" <<'PY'
+import re,sys
+t=open(sys.argv[1]).read()
+m=re.search(r'config KASAN_SHADOW_OFFSET\s*\n\s*hex\s*\n(?:[^\n]*\n)*?\s*default\s+(0x[0-9a-fA-F]+)',t)
+if not m: raise SystemExit("cannot parse KASAN_SHADOW_OFFSET default")
+OFF=int(m.group(1),16)
+def se(b):
+    s=OFF + (((-1<<b)&((1<<64)-1))>>3)
+    return hex(s), hex(s+(1<<(b-3)))
+a,ae=se(47); b,be=se(56)
+print(a,ae,b,be)
+PY
+  ) || { inc "对照 2b：KASAN_SHADOW_OFFSET 解析失败"; }
+  if [[ -n ${UP4:-} ]]; then
+    echo "  上游（offset 取自 6.12.93 arch/x86/Kconfig）:"
+    echo "    4 级 START=$UP4  END=$UP4E"
+    echo "    5 级 START=$UP5  END=$UP5E"
+    # 4 级：整段窗口应完全重合
+    if [[ $L4S == "$UP4" && $L4E == "$UP4E" ]]; then
+        ok "4 级：PVM 窗口 == 整个上游 KASAN shadow 区（**两个端点都吻合**）"
+    else
+        bad "4 级：PVM[$L4S,$L4E) != 上游[$UP4,$UP4E) → host-environment §3 需修正"
+    fi
+    # 5 级：应不重合（W9 待核实其理由）
+    if [[ $L5S == "$UP5" && $L5E == "$UP5E" ]]; then
+        bad "5 级：竟完全重合 ⇒ host-environment §3 / corrections W9 需重写"
+    else
+        ok "5 级：PVM[$L5S,$L5E) != 上游[$UP5,$UP5E) ⇒ 确认不重合（W9 待核实理由）"
+    fi
+  fi
 fi
 [[ $I4S -eq 472 && $I4E -eq 504 ]] \
     && ok "pml4_index_start/end == 472/504（host-environment.md §3 表）" \
